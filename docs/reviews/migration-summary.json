@@ -1,0 +1,10 @@
+{
+  "historical_files": 44562,
+  "historical_file_bytes": 823137526,
+  "all_paths_and_hashes_verified": true,
+  "inventory_sha256": "90a726be40e326f6ffb1eba57d41eba4a39c78783ff03fabebd2f4b4d23e440e",
+  "source": "work/",
+  "archive": "archive/work/",
+  "compatibility_link": "work -> archive/work",
+  "fresh_build_with_work_path_absent": true
+}

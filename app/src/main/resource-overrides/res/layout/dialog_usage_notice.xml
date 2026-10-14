@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:orientation="vertical" android:paddingTop="4.0dp" android:paddingBottom="4.0dp" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingStart="8.0dp" android:paddingEnd="8.0dp"
+  xmlns:android="http://schemas.android.com/apk/res/android">
+    <TextView android:textSize="14.0sp" android:gravity="left" android:id="@id/tv_usage_notice_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="本软件目前免费使用，功能按个人及部分用户的使用场景实现，需要 adb 权限。不同车机上的效果可能不一致，请见谅。" android:lineSpacingExtra="4.0dp" />
+</LinearLayout>

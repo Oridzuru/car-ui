@@ -1,0 +1,24 @@
+/build/
+/cache/
+/archive/
+/work
+/outputs/
+/local.config.json
+/.local/
+*.apk
+*.idsig
+*.jar
+*.aar
+*.jks
+*.keystore
+*.pass
+__pycache__/
+*.pyc
+.DS_Store
+*.class
+*.dex
+*.log
+
+# Device-only probes and machine-local initialization snapshot.
+/tests/device/
+/docs/reviews/git-state.json

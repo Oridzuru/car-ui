@@ -1,0 +1,9 @@
+{
+  "java_home": "/path/to/jdk17",
+  "android_sdk": "/path/to/Android/sdk",
+  "build_tools": "36.1.0",
+  "android_platform": "android-35",
+  "signing_key": "/outside/project/existing-signing.jks",
+  "signing_pass_file": "/outside/project/signing.pass",
+  "signing_alias": "mapfix"
+}
