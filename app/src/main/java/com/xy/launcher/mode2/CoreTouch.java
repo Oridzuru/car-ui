@@ -13,12 +13,14 @@ final class CoreTouch {
  private static final class Sample {final JSONObject params;final int epoch;Sample(JSONObject p,int e){params=p;epoch=e;}}
  private final Handler main;
  private final Listener listener;
+ private final boolean modern;
  private final ExecutorService io=Executors.newSingleThreadExecutor();
  private final ArrayDeque<Sample> queue=new ArrayDeque<>();
  private JSONObject last,pendingCancel;
  private boolean draining,accepting,closed;
- private int generation;
- CoreTouch(Handler main,Listener listener){this.main=main;this.listener=listener;}
+ private int generation,awaitingConfirmation;
+ CoreTouch(Handler main,Listener listener){this(main,listener,true);}
+ CoreTouch(Handler main,Listener listener,boolean modern){this.main=main;this.listener=listener;this.modern=modern;}
  synchronized boolean send(MotionEvent event,int displayId,int viewWidth,int viewHeight,int width,int height){
   if(closed)return false;
   if(event.getActionMasked()==MotionEvent.ACTION_DOWN){if(accepting)cancel();generation++;accepting=true;}
@@ -26,7 +28,7 @@ final class CoreTouch {
   if(!CoreServiceClient.getInstance().isConnected()){CoreServiceClient.getInstance().connect();failure(generation);return false;}
   if(event.getPointerCount()>10){cancel();listener.failed();return false;}
   try{
-   JSONObject params=new JSONObject().put("displayId",displayId).put("action",event.getAction()).put("downTime",event.getDownTime());
+   JSONObject params=new JSONObject().put("displayId",displayId).put("action",event.getAction()).put("downTime",event.getDownTime()).put("eventTime",event.getEventTime()).put("mode2Input",modern);
    JSONArray pointers=new JSONArray();
    for(int i=0;i<event.getPointerCount();i++)pointers.put(new JSONObject().put("id",event.getPointerId(i)).put("x",Policy.coordinate(event.getX(i),viewWidth,width)).put("y",Policy.coordinate(event.getY(i),viewHeight,height)).put("p",event.getPressure(i)));
    params.put("pointers",pointers);last=params;
@@ -51,13 +53,14 @@ final class CoreTouch {
     if(!client.isConnected())throw new IllegalStateException("CoreService disconnected");
     // The original client posts PrintWriter failures to this same main queue.
     // Confirm after that callback, retaining a terminal cancellation on failure.
-    main.post(()->{synchronized(CoreTouch.this){
+    synchronized(this){awaitingConfirmation++;}
+    main.post(()->{synchronized(CoreTouch.this){try{
      if(closed)return;
      if(!client.isConnected()||client!=CoreServiceClient.getInstance()){pendingCancel=cancellation(sample.params);failure(generation);return;}
      int action=sample.params.optInt("action")&MotionEvent.ACTION_MASK;
      if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)&&last==sample.params)last=null;
      if(sample.epoch==generation&&action!=MotionEvent.ACTION_CANCEL)listener.accepted();
-    }});
+    }finally{awaitingConfirmation--;}}});
    }catch(Throwable error){android.util.Log.w("ZhuiMode2","Core touch send failed",error);synchronized(this){pendingCancel=cancellation(sample.params);failure(generation);draining=false;}return;}
   }
  }
@@ -74,4 +77,6 @@ final class CoreTouch {
   queue.clear();try{JSONObject params=new JSONObject(last.toString()).put("action",MotionEvent.ACTION_CANCEL);queue.addLast(new Sample(params,generation));}catch(Exception ignored){}last=null;schedule();
  }
  synchronized void close(){if(closed)return;cancel();closed=true;io.shutdown();}
+ /** A new Binder gesture must not overtake an earlier Core terminal or write check. */
+ synchronized boolean settled(){return !closed&&!draining&&!accepting&&queue.isEmpty()&&last==null&&pendingCancel==null&&awaitingConfirmation==0;}
 }

@@ -34,11 +34,13 @@ mvn -f tests/robolectric/pom.xml dependency:copy-dependencies -DoutputDirectory=
 .local/venv/bin/python scripts/resource_audit.py
 ```
 
-构建流程：预检签名和工具 → 校验原APK摘要 → 全新解码到 `build/baseline/resources/` → 独立保存原smali基线 → 复制到 `build/apk/` → 应用7个原类补丁、4个限定资源覆盖及新增壁纸 → 编译Java/D8 → Apktool重编资源 → 对齐 → 签名。版本只在 `scripts/release.py` 维护。
+构建流程：预检签名和工具 → 校验原APK摘要 → 全新解码到 `build/baseline/resources/` → 独立保存原smali基线 → 复制到 `build/apk/` → 应用11个原类补丁、4个限定资源覆盖及新增壁纸 → 编译Java/D8 → Apktool重编资源 → 对齐 → 签名。版本只在 `scripts/release.py` 维护。
 
 `prepare.py` 可单独重建解码工程。不要手工重复执行 `patch_apk.py`；它设计为在原版解码上执行一次。只在 `build/` 下删除和重建自身生成的目录；输入、历史产物和签名文件不被清理。
 
 最终校验重新解码当前签名APK，检查签名/对齐/版本、原资源ID及权限、原类完整保留、改类白名单、原ADB类、原资产/native库、注入类及DEX范围。缺少基线或额外DEX直接失败；Python优化模式也不会跳过发布门禁。资源审计只接受当前APK成功校验的解码目录。
+
+最终smali画中画所有权门禁校验：8个入口、延迟显示回调、旧ADB工作队列与焦点切换、PiP关闭直接HOME调用均须保留保护。test16为每个入口绑定对应策略，避免把PiP清理与自启动策略混用。共20项发布门禁；任何一项失败都不会写入成功标记。
 
 ## 本地测试与打包
 
@@ -53,7 +55,7 @@ mvn -f tests/robolectric/pom.xml dependency:copy-dependencies -DoutputDirectory=
 
 原生布局测试需要先构建，以读取原版图标；输出中有日夜控件渲染和音乐卡片预览。模拟的外部地图/ADB边界不是真实高德或车机服务。不要同时启动两次Android测试，它们共享测试生成目录。构建与测试的生产类目录已经分离，但渲染仍需稳定的 `build/apk` 资源。
 
-源码包按显式目录白名单生成，包含Java、资产/覆盖、脚本、测试和文档；不包含输入APK、测试依赖、签名材料、机器配置或历史设备证据。完整交付摘要在对应版本 `SHA256SUMS.txt`。
+源码包按显式目录白名单生成，包含Java、资产/覆盖、脚本、测试和文档；不包含输入APK、测试依赖、签名材料、机器配置、`tests/device/`、本机Git状态快照或历史设备证据。完整交付摘要在对应版本 `SHA256SUMS.txt`。
 
 ## 历史目录和Git
 

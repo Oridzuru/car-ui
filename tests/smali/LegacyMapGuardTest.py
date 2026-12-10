@@ -15,7 +15,7 @@ path = Path(sys.argv[1]) if len(sys.argv)>1 else APK_WORK/'smali/o/q60.smali'
 original = (BASELINE/'smali/o/q60.smali').read_text()
 candidate = path.read_text()
 packages = [None, '', 'com.byd.automap', 'com.autonavi.amapauto',
-            'com.autonavi.amapautoclone', 'com.baidu.BaiduMap', 'com.tencent.map', 'example.music']
+            'com.autonavi.amapautoclone', 'com.autonavi.laneguide', 'com.baidu.BaiduMap', 'com.tencent.map', 'example.music']
 
 def original_maps(text):
     # These four payloads feed the original q60.ϕ table, retained by our scoped patch.
@@ -69,11 +69,11 @@ with tempfile.TemporaryDirectory(prefix='zhui-map-guard-') as directory:
     probe.write_text('import com.xy.launcher.mode2.Policy; public class PolicyProbe { public static void main(String[] args) { for(String p:args) System.out.println(Policy.isMap(p.equals("<null>")?null:p)); }}')
     subprocess.run([str(JAVA/'javac'),'-d',directory,str(SOURCE/'com/xy/launcher/mode2/Policy.java'),str(probe)],check=True)
     lines=subprocess.check_output([str(JAVA/'java'),'-cp',directory,'PolicyProbe',*[p if p is not None else '<null>' for p in packages]],text=True).splitlines()
-    policy=dict(zip(packages,[s=='true' for s in lines]));expected=[False,False,True,True,True,True,True,False]
-    assert [run_predicate(original,p,policy) for p in packages]==[False,False,True,True,False,False,False,False]
+    policy=dict(zip(packages,[s=='true' for s in lines]));expected=[False,False,True,True,True,True,True,True,False]
+    assert [run_predicate(original,p,policy) for p in packages]==[False,False,True,True,False,False,False,False,False]
     failures=[]
     for p,want in zip(packages,expected):
         got=run_predicate(candidate,p,policy)
         if got!=want:failures.append(f'{p!r}: preserve={got}, expected={want}')
     assert not failures, '\n'.join(failures)
-    print('PASS: shipped legacy preservation predicate, 8 inputs; original two maps retained, community/Baidu/Tencent protected, nonmaps unchanged.')
+    print('PASS: shipped legacy preservation predicate, 9 inputs; original two maps retained, lane/community/Baidu/Tencent protected, nonmaps unchanged.')

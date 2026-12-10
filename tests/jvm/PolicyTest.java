@@ -7,10 +7,16 @@ public class PolicyTest {
   check(Policy.modern("modern"),"explicit modern selection");
   check(Policy.isMap("com.autonavi.amapautoclone")&&Policy.isMap("com.byd.automap")&&!Policy.isMap("com.music.player"),"map task preservation");
   String[][] options=Policy.extendOptions(new String[][]{{"com.byd.automap","BYD"},{"com.autonavi.amapautoclone","Existing"}});
-  check(options.length==2&&options[1][1].equals("Existing"),"registry duplicate must preserve original");
-  check(Policy.extendOptions(new String[][]{{"com.byd.automap","BYD"}}).length==2,"clone offered in old selector");
+  check(options.length==3&&Arrays.stream(options).anyMatch(v->v[0].equals("com.autonavi.amapautoclone")&&v[1].equals("Existing")),"registry duplicate must preserve original");
+  check(Policy.extendOptions(new String[][]{{"com.byd.automap","BYD"}}).length==3,"both coexisting maps offered in old selector");
+  check(Policy.isMap("com.autonavi.laneguide"),"lane navigation must retain its embedded task in classic desktop");
+  String[][] laneOptions=Policy.extendOptions(new String[][]{{"com.autonavi.laneguide","Saved name"},{"com.byd.automap","BYD"}});
+  check(Arrays.stream(laneOptions).filter(v->v[0].equals("com.autonavi.laneguide")).count()==1&&laneOptions[0][1].equals("Saved name"),"lane navigation selector entry is not duplicated or renamed");
   check("androidauto://navi2SpecialDest?sourceApplication=com.xy.launcher&dest=crop".equals(Policy.destination("com.autonavi.amapautoclone","company")),"company protocol");
+  check("bydautomap://launch_go_home".equals(Policy.destination("com.byd.automap","home"))&&"bydautomap://launch_go_company".equals(Policy.destination("com.byd.automap","company")),"byd map saved destinations");
+  check("baidumap://map/navi/common?addr=home&coord_type=bd09ll&src=andr.companyName.appName".equals(Policy.destination("com.baidu.naviauto","home"))&&"baidumap://map/navi/common?addr=company&coord_type=bd09ll&src=andr.companyName.appName".equals(Policy.destination("com.baidu.BaiduMap","company")),"baidu map saved destinations");
   check(Policy.destination("com.autonavi.amapautoclone","unknown")==null&&Policy.destination("com.other","home")==null,"unsupported URI rejected");
+  check(Policy.destination("com.autonavi.laneguide","home")==null&&Policy.savedProtocol("com.autonavi.laneguide","unknown")==null&&Policy.savedProtocol("com.autonavi.amapautoclone","home")==null,"lane MainActivity protocol cannot leak into other packages or guess a saved-place URI");
   Policy.Shuffle shuffle=new Policy.Shuffle(new Random(7));
   List<String> pictures=Arrays.asList("a","b","c","d");String last=null;Set<String> cycle=new HashSet<>();
   for(int n=0;n<400;n++){String next=shuffle.next(pictures,last);check(!next.equals(last),"no adjacent repeat");if(n<4)cycle.add(next);last=next;}

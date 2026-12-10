@@ -13,8 +13,8 @@ def build():
  run([JAVA_HOME/'bin/javac','-source','8','-target','8','-Xlint:-options','-encoding','UTF-8','-cp',ANDROID,'-d',classes,*sources])
  stubs=BUILD/'compile-only.jar'
  with zipfile.ZipFile(stubs,'w') as z:
-  for prefix in ['o','com/xy/launcher/ipc']:
-   for p in (classes/prefix).rglob('*.class'):z.write(p,p.relative_to(classes))
+  for p in classes.rglob('*.class'):
+   if not p.relative_to(classes).as_posix().startswith('com/xy/launcher/mode2/'):z.write(p,p.relative_to(classes))
  dex=BUILD/'dex';reset_generated(dex)
  run([BT/'d8','--min-api','24','--lib',ANDROID,'--classpath',stubs,'--output',dex,*sorted((classes/'com/xy/launcher/mode2').rglob('*.class'))])
  shutil.copy2(dex/'classes.dex',APK_WORK/'classes2.dex')

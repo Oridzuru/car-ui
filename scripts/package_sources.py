@@ -5,12 +5,15 @@ import zipfile
 SOURCE_DIRS=['app','scripts','tests','docs']
 SOURCE_FILES=['README.md','.gitignore','local.config.example.json','requirements-dev.txt','tools/README.md','tools/manifest.json','tools/test-dependencies.json','inputs/README.md']
 EXCLUDED={'.DS_Store','__pycache__'}
+LOCAL_ONLY=[Path('tests/device'),Path('docs/reviews/git-state.json')]
 FORBIDDEN={'.apk','.idsig','.jks','.keystore','.pass','.jar','.aar','.pyc','.class','.dex'}
 def source_files():
  files=[]
  for folder in SOURCE_DIRS:
   for path in (PROJECT/folder).rglob('*'):
-   if path.is_file() and not path.is_symlink() and path.suffix!='.log' and not (EXCLUDED & set(path.relative_to(PROJECT).parts)):
+   relative=path.relative_to(PROJECT)
+   if any(relative==local or local in relative.parents for local in LOCAL_ONLY):continue
+   if path.is_file() and not path.is_symlink() and path.suffix!='.log' and not (EXCLUDED & set(relative.parts)):
     if path.suffix in FORBIDDEN:raise RuntimeError('Forbidden source archive member: '+str(path.relative_to(PROJECT)))
     files.append(path)
  for name in SOURCE_FILES:

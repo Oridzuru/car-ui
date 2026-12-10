@@ -53,12 +53,14 @@ class ProjectTests(unittest.TestCase):
  def test_source_archive_allowlist_excludes_private_and_generated(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp)
-   for name in package_sources.SOURCE_FILES+['app/src/A.java','scripts/a.py','tests/t.py','docs/a.md','cache/a.jar','build/A.class','archive/evidence.png','local.config.json','outputs/a.apk']:
+   private={'tests/device/VehicleProbe.java','tests/device/evidence.png','docs/reviews/git-state.json'}
+   for name in package_sources.SOURCE_FILES+['app/src/A.java','scripts/a.py','tests/t.py','docs/a.md','cache/a.jar','build/A.class','archive/evidence.png','local.config.json','outputs/a.apk',*private]:
     path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('test')
    with patch.object(package_sources,'PROJECT',root):
     names={str(p.relative_to(root)) for p in package_sources.source_files()}
     self.assertTrue({'app/src/A.java','scripts/a.py','tests/t.py','docs/a.md'}.issubset(names))
     self.assertFalse(names & {'cache/a.jar','build/A.class','archive/evidence.png','local.config.json','outputs/a.apk'})
+    self.assertFalse(names & private)
     key=root/'app/leaked.jks';key.write_text('test')
     with self.assertRaisesRegex(RuntimeError,'Forbidden'):package_sources.source_files()
 if __name__=='__main__':unittest.main()

@@ -30,12 +30,12 @@ badging=subprocess.check_output([str(bt/'aapt'),'dump','badging',str(apk)],text=
 results['package_version_ok']=f"name='com.xy.launcher' versionCode='{VERSION_CODE}' versionName='{VERSION_NAME}'" in badging
 results['min_target_sdk_preserved']="sdkVersion:'24'" in badging and "targetSdkVersion:'34'" in badging
 verify=BUILD/'verify-apk'
-expected={'MainActivity.smali':['->attach(Landroid/app/Activity;)V','->resumed(Landroid/app/Activity;)V','->stopped(Landroid/app/Activity;)V','->destroyed(Landroid/app/Activity;)V','->configured(Landroid/app/Activity;)V'], 'NavBarService.smali':['->navigateClone(Landroid/content/Context;Ljava/lang/String;)Z']}
+expected={'MainActivity.smali':['->attach(Landroid/app/Activity;)V','->resumed(Landroid/app/Activity;)V','->stopped(Landroid/app/Activity;)V','->destroyed(Landroid/app/Activity;)V','->configured(Landroid/app/Activity;)V'], 'NavBarService.smali':['->navigateClone(Landroid/content/Context;Ljava/lang/String;)Z','->navigateClone(Landroid/content/Context;Z)Z','->barsHidden()Z','->syncBarsIfHidden(Ljava/lang/Object;)V']}
 results['roundtrip_lifecycle_hooks']=all(all(h in (verify/'smali/com/xy/launcher'/n).read_text() for h in hooks) for n,hooks in expected.items())
-results['roundtrip_injected_classes']=all((verify/'smali_classes2/com/xy/launcher/mode2'/f'{name}.smali').exists() for name in ['ModernDesktop','AppHost','MediaCard','Wallpaper','Policy','SessionState','MapBridge','LegacyStyle','DesktopIcon','MapTheme','TyreCard','ReceiverCompat','CoreTouch','LyricTimeline'])
+results['roundtrip_injected_classes']=all((verify/'smali_classes2/com/xy/launcher/mode2'/f'{name}.smali').exists() for name in ['ModernDesktop','AppHost','MediaCard','Wallpaper','Policy','SessionState','MapBridge','LegacyStyle','DesktopIcon','MapTheme','TyreCard','ReceiverCompat','CoreInput','CoreTouch','LyricTimeline','LegacyPip','LegacyTouch','DesktopTasks','ExternalLaunch'])
 results['compile_only_stubs_excluded']=all(p.relative_to(verify/'smali_classes2').as_posix().startswith('com/xy/launcher/mode2/') for p in (verify/'smali_classes2').rglob('*.smali')) and not any(p.stem.endswith('Test') for p in (verify/'smali_classes2').rglob('*.smali'))
 # All untouched original dex classes must decode to identical text. Resource IDs are preserved by Apktool.
-allowed={'com/xy/launcher/MainActivity.smali','com/xy/launcher/NavBarService.smali','o/mu0.smali','o/m10.smali','o/q60.smali','o/ag.smali','o/mz.smali'}
+allowed={'com/xy/launcher/MainActivity.smali','com/xy/launcher/NavBarService.smali','o/mu0.smali','o/m10.smali','o/q60.smali','o/ag.smali','o/mz.smali','o/s50.smali','o/z50.smali','o/m70.smali','o/s10.smali','o/d80.smali'}
 # Compare against the patched build's smali; rewritten reference indexes can change only assembly, not class text.
 results['all_original_classes_retained']=original_classes_retained(BASELINE/'smali',verify/'smali')
 def normalized_smali(path):
@@ -46,6 +46,19 @@ baseline=BASELINE/'smali'
 changed=changed_classes(baseline,verify/'smali',normalized_smali)
 results['changed_original_classes']=changed
 results['unrelated_original_classes_unchanged']=not (set(changed)-allowed)
+# Limit the additional Core edit to this one touch method and the three reviewed hooks.
+core_path='com/xy/launcher/CoreService.smali'
+before_core=normalized_smali(baseline/core_path)
+after_core=normalized_smali(verify/'smali'/core_path)
+entry='    move-object/from16 v0, p0\n\n    invoke-static {v0}, Lcom/xy/launcher/mode2/CoreInput;->begin(Ljava/lang/String;)V\n\n'
+restored=after_core.replace(entry,'',1).replace('Lcom/xy/launcher/mode2/CoreInput;->pilfer()V','Lcom/xy/launcher/CoreService;->α()V').replace('invoke-static {v3, v4, v5}, Lcom/xy/launcher/mode2/CoreInput;->inject(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;','invoke-virtual {v3, v4, v5}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;')
+# DEX array payloads require four-byte alignment after the inserted instructions.
+restored=restored.replace('    :goto_7\n    return-void\n\n    nop\n','    :goto_7\n    return-void\n',1)
+results['core_touch_patch_scoped']=restored==before_core and after_core.count(entry)==1 and after_core.count('CoreInput;->pilfer()V')==2 and after_core.count('CoreInput;->inject(')==1
+results['unrelated_original_classes_unchanged']=not (set(changed)-(allowed|{core_path})) and results['core_touch_patch_scoped']
+from legacy_hooks import verify_hooks
+results['legacy_pip_hook_details']=verify_hooks(verify/'smali')
+results['legacy_pip_ownership_guards']=all(results['legacy_pip_hook_details'].values())
 results['original_adb_class_unchanged']=normalized_smali(baseline/'o/na.smali')==normalized_smali(verify/'smali/o/na.smali')
 results['injected_no_phone_adb_address']=not any('192.168.0.131' in p.read_text() for p in (verify/'smali_classes2').rglob('*.smali'))
 
@@ -62,7 +75,7 @@ results['usage_notice_plain']=usage in notice and not any(term in notice for ter
 results['about_plain']=usage in settings and not any(term in settings for term in promo)
 output.joinpath('verification.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n')
 print(json.dumps(results,ensure_ascii=False,indent=2))
-checks=['expected_dex_members','injected_dex_matches_build','zip_crc_ok','original_assets_native_unchanged','signature_verified','zipalign_verified','package_version_ok','min_target_sdk_preserved','roundtrip_lifecycle_hooks','roundtrip_injected_classes','compile_only_stubs_excluded','all_original_classes_retained','resource_ids_preserved','original_permissions_preserved','unrelated_original_classes_unchanged','original_adb_class_unchanged','injected_no_phone_adb_address','usage_notice_plain','about_plain']
-require_checks(results,checks)
+checks=['legacy_pip_ownership_guards','expected_dex_members','injected_dex_matches_build','zip_crc_ok','original_assets_native_unchanged','signature_verified','zipalign_verified','package_version_ok','min_target_sdk_preserved','roundtrip_lifecycle_hooks','roundtrip_injected_classes','compile_only_stubs_excluded','all_original_classes_retained','resource_ids_preserved','original_permissions_preserved','unrelated_original_classes_unchanged','original_adb_class_unchanged','injected_no_phone_adb_address','usage_notice_plain','about_plain']
+require_checks(results,checks+['core_touch_patch_scoped'])
 
 (verify/'verified.sha256').write_text(results['sha256']+'\n')

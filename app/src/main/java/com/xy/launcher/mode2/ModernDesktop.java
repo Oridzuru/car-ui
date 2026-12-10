@@ -36,6 +36,9 @@ public final class ModernDesktop {
  private MediaCard media;
  private TyreCard tyres;
  private MapTheme mapTheme;
+ private final ExternalLaunch externalLaunch;
+ private static ExternalLaunch backgroundLaunch;
+ private LegacyPip.Lease legacyTransition;private int modeEpoch;private boolean legacyReady;
  private final SharedPreferences.OnSharedPreferenceChangeListener themeListener=(preferences,key)->{if("theme_mode".equals(key)||"light_mode".equals(key))refreshTheme();};
  private TextView secondTitle,splitButton,expandButton;
  private boolean modern,split,expanded,swapped,visible,destroyed,wallpaperInitialized;
@@ -46,34 +49,39 @@ public final class ModernDesktop {
  private String mapPackage,secondPackage;
  private View originalClock;
  private int clockVisibility=View.VISIBLE;
+ private final int originalSoftInputMode;
 
  public static void attach(Activity activity){
   if(instances.containsKey(activity)||activity.isDestroyed())return;
   try{instances.put(activity,new ModernDesktop(activity));}catch(Throwable e){Log.e("ZhuiMode2","desktop attach",e);Toast.makeText(activity,"第二模式未能初始化，继续使用旧版桌面",Toast.LENGTH_LONG).show();}
  }
- public static void resumed(Activity activity){try{attach(activity);ModernDesktop ui=instances.get(activity);if(ui!=null)ui.resume();}catch(Throwable e){Log.e("ZhuiMode2","resume",e);}}
+ public static void resumed(Activity activity){try{boolean retained=LegacyPip.desktopReturned(activity);if(LegacyPip.restoreBarsIfHidden())LegacyStyle.syncBars();if(backgroundLaunch!=null){backgroundLaunch.close();backgroundLaunch=null;}attach(activity);ModernDesktop ui=instances.get(activity);if(ui!=null)ui.resume(retained);}catch(Throwable e){Log.e("ZhuiMode2","resume",e);}}
  public static void configured(Activity activity){ModernDesktop ui=instances.get(activity);if(ui!=null)ui.refreshTheme();}
  public static void stopped(Activity activity){ModernDesktop ui=instances.get(activity);if(ui!=null)ui.stop();}
  public static void destroyed(Activity activity){ModernDesktop ui=instances.remove(activity);if(ui!=null)ui.close();}
- /** Drain pending embedded launches before moving a task to display zero. */
- static boolean openOnMainScreen(String pkg,java.util.function.BooleanSupplier action){
+ /** 将任务迁至主屏前先排空待执行的虚拟屏启动命令。 */
+ static boolean openOnMainScreen(android.content.Context caller,String pkg,java.util.function.BooleanSupplier action){
+  if(caller instanceof Activity)attach((Activity)caller);
   for(ModernDesktop ui:new java.util.ArrayList<>(instances.values())){
    if(ui==null||ui.activity.isDestroyed())continue;
    AppHost host=ui.mapHost!=null&&pkg.equals(ui.mapHost.target())?ui.mapHost:ui.secondHost!=null&&pkg.equals(ui.secondHost.target())?ui.secondHost:null;
-   if(host!=null){host.openFullscreen(()->{if(!action.getAsBoolean())ui.updateActive();});return true;}
+   if(host!=null){host.openFullscreenChecked(action,ui::updateActive,ui.visible);return true;}
   }
-  return action.getAsBoolean();
+  for(ModernDesktop ui:new java.util.ArrayList<>(instances.values()))if(ui!=null&&!ui.destroyed){ui.externalLaunch.open(pkg,action,ui.visible);return true;}
+  // 无存活 MainActivity 时使用一次性后台调度器，执行完自动交接全屏保护并关闭线程池。
+  if(backgroundLaunch!=null)backgroundLaunch.close();backgroundLaunch=ExternalLaunch.oneshot(caller);backgroundLaunch.open(pkg,action,false);return true;
  }
  public static void wallpaperReady(android.content.Context context){if(context instanceof Activity){ModernDesktop ui=instances.get((Activity)context);if(ui!=null)ui.initialWallpaper();}}
 
  private ModernDesktop(Activity activity){
-  this.activity=activity;MediaCard.defaultMusic(activity);prefs=activity.getSharedPreferences("mode2_prefs",0);wallpaper=new Wallpaper(activity);
+  originalSoftInputMode=activity.getWindow().getAttributes().softInputMode;
+  this.activity=activity;externalLaunch=new ExternalLaunch(activity);MediaCard.defaultMusic(activity);prefs=activity.getSharedPreferences("mode2_prefs",0);wallpaper=new Wallpaper(activity);
   ViewGroup host=(ViewGroup)activity.findViewById(android.R.id.content);
   int wallpaperId=activity.getResources().getIdentifier("wallpaper_pager","id",activity.getPackageName());View pager=wallpaperId==0?null:activity.findViewById(wallpaperId);
   content=pager!=null&&pager.getParent() instanceof FrameLayout?(ViewGroup)pager.getParent():host;
   content.getViewTreeObserver().addOnPreDrawListener(classicMask);
   palette();
-  ratio=Policy.ratio(prefs.getFloat("map_ratio",0.76f));split=prefs.getBoolean("split",false);swapped=prefs.getBoolean("swapped",false);
+  ratio=Policy.ratio(prefs.getFloat("map_ratio",Policy.DEFAULT_RATIO));split=prefs.getBoolean("split",false);swapped=prefs.getBoolean("swapped",false);
   activity.getSharedPreferences("launcher_prefs",0).registerOnSharedPreferenceChangeListener(themeListener);
   mapTheme=new MapTheme(activity);
   classicEntry=button("桌面模式",this::modeDialog);
@@ -97,8 +105,9 @@ public final class ModernDesktop {
  private void decorateCard(View card){card.setTag("glass-card");card.setBackground(glass(false));card.setElevation(dp(6));card.setClipToOutline(true);}
  private void recolor(View view){
   if(view instanceof AppHost){((AppHost)view).refreshTheme(dark);return;}
-  Object tag=view.getTag();if(view instanceof TextView){TextView text=(TextView)view;text.setTextColor("muted".equals(tag)?muted:"lyric-current".equals(tag)?accent:ink);Object icon=view.getTag(0x7f7e0001);if(icon instanceof String){if("transport".equals(view.getTag(0x7f7e0002)))text.setCompoundDrawables(null,DesktopIcon.create(activity,(String)icon,("play".equals(icon)||"pause".equals(icon)||"previous".equals(icon)||"next".equals(icon)?dp(18):dp(22)),ink),null,null);else if("map-action".equals(view.getTag(0x7f7e0002)))applyMapIcon(text,(String)icon);else applyIcon(text,(String)icon);}}
+  Object tag=view.getTag();if(view instanceof TextView){TextView text=(TextView)view;text.setTextColor("muted".equals(tag)?muted:"lyric-current".equals(tag)?accent:ink);Object icon=view.getTag(0x7f7e0001);if(icon instanceof String){if("transport".equals(view.getTag(0x7f7e0002)))text.setCompoundDrawables(null,DesktopIcon.create(activity,(String)icon,("header".equals(view.getTag(0x7f7e0003))||"play".equals(icon)||"pause".equals(icon)||"previous".equals(icon)||"next".equals(icon)?dp(18):dp(22)),ink),null,null);else if("map-action".equals(view.getTag(0x7f7e0002)))applyMapIcon(text,(String)icon);else applyIcon(text,(String)icon);}}
   if("map-capsule".equals(tag))view.setBackground(capsuleBackground());else if("section-divider".equals(tag))view.setBackgroundColor(dark?0x28dce8f5:0x2843586e);else if("tyre-cell".equals(tag))view.setBackground(insetSurface());else if("glass-card".equals(tag))view.setBackground(glass(false));else if("glass-control".equals(tag))view.setBackground(control());else if("glass-cover".equals(tag))view.setBackground(glass(true));else if("legacy-dock".equals(tag))view.setBackground(panel(LegacyStyle.dockTint(dark),12));else if("dock-item".equals(tag))view.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(dark?0x3364c9ff:0x223182ad),null,panel(0xffffffff,8)));
+  if("header".equals(view.getTag(0x7f7e0003)))view.invalidate();
   if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)recolor(group.getChildAt(i));}
  }
  private void refreshTheme(){if(destroyed)return;palette();recolor(classicEntry);if(root!=null){root.setBackground(backdrop());recolor(root);divider.setBackground(panel(dark?0x557da9c9:0x44526c87,4));}syncMapTheme(false);}
@@ -114,15 +123,26 @@ public final class ModernDesktop {
  private void show(boolean next,boolean persist){
   if(destroyed)return;
   if(persist)prefs.edit().putString("desktop_mode",next?"modern":"classic").apply();
-  modern=next;
+  boolean wasModern=modern;if(wasModern!=next)modeEpoch++;
+  if(wasModern&&!next){releaseLegacyTransition();legacyTransition=LegacyPip.acquire(activity);}
+  modern=next;LegacyPip.mode(activity,next);if(next)releaseLegacyTransition();
+  if(persist||wasModern!=next){externalLaunch.cancelFullscreen();if(mapHost!=null)mapHost.cancelFullscreen();if(secondHost!=null)secondHost.cancelFullscreen();}
+  activity.getWindow().setSoftInputMode(next?(originalSoftInputMode&~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING:originalSoftInputMode);
   if(next){
+   LegacyPip.suspendVisible();
    if(root==null)build();maskClassicLayers();root.setVisibility(View.VISIBLE);classicEntry.setVisibility(View.GONE);
    if(originalClock!=null)originalClock.setVisibility(View.GONE);
    mapHost.select(mapPackage);if(split&&secondPackage!=null&&!secondPackage.isEmpty())secondHost.select(secondPackage);updateActive();
   }else{
    if(root!=null)root.setVisibility(View.GONE);restoreClassicLayers();classicEntry.setVisibility(View.VISIBLE);classicEntry.bringToFront();
-   if(originalClock!=null)originalClock.setVisibility(activity.getSharedPreferences("launcher_prefs",0).getBoolean("clock_visible",clockVisibility==View.VISIBLE)?View.VISIBLE:View.GONE);updateActive();
+   if(originalClock!=null)originalClock.setVisibility(activity.getSharedPreferences("launcher_prefs",0).getBoolean("clock_visible",clockVisibility==View.VISIBLE)?View.VISIBLE:View.GONE);updateActive();if(wasModern)restoreClassicAfterCommands();
   }
+ }
+ private void releaseLegacyTransition(){legacyReady=false;if(legacyTransition!=null){legacyTransition.close();legacyTransition=null;}}
+ private void restoreClassicIfReady(){if(legacyReady&&visible&&!modern&&!destroyed&&!activity.isFinishing()){releaseLegacyTransition();LegacyPip.restoreVisible(activity);}}
+ private void restoreClassicAfterCommands(){
+  final int ticket=modeEpoch;mapHost.returnToClassic();secondHost.returnToClassic();
+  mapHost.afterCommands(()->secondHost.afterCommands(()->{if(!destroyed&&!modern&&ticket==modeEpoch){legacyReady=true;restoreClassicIfReady();}}));
  }
  private void maskClassicLayers(){
   for(String name:new String[]{"clock_widget","widget_bar_container","pip_container"})if(!classicLayers.containsKey(name)){int id=activity.getResources().getIdentifier(name,"id",activity.getPackageName());View view=id==0?null:activity.findViewById(id);if(view!=null)classicLayers.put(name,view);}
@@ -140,7 +160,23 @@ public final class ModernDesktop {
  }
  private void applyIcon(TextView view,String kind){view.setCompoundDrawables(DesktopIcon.create(activity,kind,dp(18),ink),null,null,null);view.setCompoundDrawablePadding(dp(6));}
  TextView iconButton(String label,String icon,Runnable action){TextView view=button(label,action);view.setTag(0x7f7e0001,icon);applyIcon(view,icon);return view;}
- TextView transportButton(String label,String icon,Runnable action){TextView view=button("",action);view.setContentDescription(label);view.setTextSize(0);view.setTag(0x7f7e0001,icon);view.setCompoundDrawables(null,DesktopIcon.create(activity,icon,("play".equals(icon)||"pause".equals(icon)||"previous".equals(icon)||"next".equals(icon)?dp(18):dp(22)),ink),null,null);view.setTag(0x7f7e0002,"transport");return view;}
+ TextView transportButton(String label,String icon,Runnable action){TextView view=button("",action);view.setContentDescription(label);view.setTextSize(0);view.setTag(0x7f7e0001,icon);view.setCompoundDrawables(null,DesktopIcon.create(activity,icon,("header".equals(view.getTag(0x7f7e0003))||"play".equals(icon)||"pause".equals(icon)||"previous".equals(icon)||"next".equals(icon)?dp(18):dp(22)),ink),null,null);view.setTag(0x7f7e0002,"transport");return view;}
+ private FrameLayout headerButton(String label,String icon,Runnable action){
+  FrameLayout touch=new FrameLayout(activity){@Override protected void onMeasure(int w,int h){if(getChildCount()>0){int size=Math.min(dp(30),Math.max(0,MeasureSpec.getSize(w)-dp(4)));getChildAt(0).getLayoutParams().width=size;getChildAt(0).getLayoutParams().height=size;}super.onMeasure(w,h);}};touch.setContentDescription(label);touch.setFocusable(true);touch.setOnClickListener(v->action.run());
+  // 缓存顶栏按钮图标 Drawable，仅在尺寸或主题色变化时重建，避免 onDraw 每帧扫描位图。
+  View glyph=new View(activity){
+   private Drawable cachedSymbol;private int cachedSize,cachedColor;
+   @Override protected void onDraw(Canvas canvas){
+    super.onDraw(canvas);
+    int size=Math.min(dp(18),Math.max(0,Math.min(getWidth(),getHeight())-dp(8)));
+    if(size==0)return;
+    if(cachedSymbol==null||cachedSize!=size||cachedColor!=ink){cachedSymbol=DesktopIcon.create(activity,icon,size,ink);cachedSize=size;cachedColor=ink;}
+    canvas.save();canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);cachedSymbol.draw(canvas);canvas.restore();
+   }
+  };glyph.setTag("glass-control");glyph.setBackground(control());
+  glyph.setClickable(false);glyph.setFocusable(false);glyph.setContentDescription(null);glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);glyph.setDuplicateParentStateEnabled(true);glyph.setTag(0x7f7e0003,"header");
+  touch.addView(glyph,new FrameLayout.LayoutParams(dp(30),dp(30),Gravity.CENTER));return touch;
+ }
  private void addSectionDivider(LinearLayout parent){View rule=new View(activity);rule.setTag("section-divider");LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(1),dp(18));size.gravity=Gravity.CENTER_VERTICAL;parent.addView(rule,size);}
  private TextView addDock(String label,String icon,Runnable action){if(dock.getChildCount()>0)addSectionDivider(dock);TextView item=iconButton(label,icon,action);item.setTag("dock-item");item.setPadding(dp(6),0,dp(6),0);dock.addView(item,new LinearLayout.LayoutParams(0,dp(44),1));return item;}
  private Drawable capsuleBackground(){return new InsetDrawable(glass(false),0,dp(5),0,dp(5)){@Override public boolean getPadding(Rect padding){padding.setEmpty();return false;}};}
@@ -156,7 +192,9 @@ public final class ModernDesktop {
   content.addView(root,insert,new FrameLayout.LayoutParams(-1,-1));
   body=new LinearLayout(activity);body.setGravity(Gravity.CENTER_VERTICAL);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
   mapPanel=new FrameLayout(activity);mapPanel.setBackground(panel(dark?0xff142238:0xffdee8f3,16));mapPanel.setClipToOutline(true);
-  mapHost=new AppHost(activity);mapHost.setUiScale(prefs.getFloat("map_ui_scale",0.85f));mapHost.setOnStarted(()->syncMapTheme(true));mapPanel.addView(mapHost,new FrameLayout.LayoutParams(-1,-1));
+  mapHost=new AppHost(activity);mapHost.setUiScale(prefs.getFloat("map_ui_scale",1f));mapHost.setOnStarted(()->syncMapTheme(true));mapHost.setOnPackageRemoved(this::handleMapRemoved);
+  // Keep native map controls above the 44dp shortcut strip, its 8dp bottom inset and an 8dp gap.
+  FrameLayout.LayoutParams mapViewport=new FrameLayout.LayoutParams(-1,-1);mapViewport.bottomMargin=dp(60);mapPanel.addView(mapHost,mapViewport);
   LinearLayout tools=mapCapsule();tools.setContentDescription("地图操作");
   addMapAction(tools,"选地图","map",()->pickApplication(true));
   addMapAction(tools,"重试","refresh",()->mapHost.retry());
@@ -168,25 +206,27 @@ public final class ModernDesktop {
   addMapAction(mapActions,"全屏打开","expand",()->openFullscreen(mapPackage));
   FrameLayout.LayoutParams shortcutPos=new FrameLayout.LayoutParams(dp(260),dp(44),Gravity.BOTTOM|Gravity.LEFT);shortcutPos.setMargins(dp(10),0,dp(10),dp(8));mapPanel.addView(mapActions,shortcutPos);
   sidePanel=new LinearLayout(activity){@Override protected void onMeasure(int w,int h){boolean compact=MeasureSpec.getSize(h)<dp(320);View header=getChildAt(0);header.getLayoutParams().height=dp(compact?44:58);((ViewGroup)((ViewGroup)header).getChildAt(0)).getChildAt(1).setVisibility(compact?GONE:VISIBLE);View playHeader=((ViewGroup)getChildAt(1)).getChildAt(0);playHeader.getLayoutParams().height=dp(compact?28:36);for(int i=0;i<((ViewGroup)playHeader).getChildCount();i++)((ViewGroup)playHeader).getChildAt(i).getLayoutParams().height=dp(compact?28:36);getChildAt(3).setVisibility(compact?GONE:VISIBLE);super.onMeasure(w,h);}};sidePanel.setOrientation(LinearLayout.VERTICAL);
-  LinearLayout railHeader=new LinearLayout(activity);railHeader.setGravity(Gravity.CENTER_VERTICAL);railHeader.setPadding(dp(8),0,dp(4),0);decorateCard(railHeader);
+  LinearLayout railHeader=new LinearLayout(activity){@Override protected void onMeasure(int w,int h){int available=MeasureSpec.getSize(w)-getPaddingLeft()-getPaddingRight();int width=Math.min(dp(38),Math.max(0,(available-dp(62)-dp(12))/4));for(int i=1;i<getChildCount();i++){LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)getChildAt(i).getLayoutParams();p.width=width;p.leftMargin=dp(i==1?6:4);}super.onMeasure(w,h);}};railHeader.setGravity(Gravity.CENTER_VERTICAL);railHeader.setPadding(dp(8),0,dp(6),0);decorateCard(railHeader);
   LinearLayout identity=new LinearLayout(activity);identity.setOrientation(LinearLayout.VERTICAL);identity.setGravity(Gravity.CENTER_VERTICAL);
   TextClock clock=new TextClock(activity){@Override protected void onMeasure(int w,int h){setTextSize(28);int available=MeasureSpec.getSize(w)-getCompoundPaddingLeft()-getCompoundPaddingRight();float required=getPaint().measureText("00:00");if(available>0&&required>available)setTextSize(28*available/required);super.onMeasure(w,h);}};clock.setSingleLine(true);clock.setFormat12Hour("HH:mm");clock.setFormat24Hour("HH:mm");clock.setTextSize(28);clock.setTextColor(ink);clock.setIncludeFontPadding(false);clock.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));identity.addView(clock);
   TextView subtitle=text("第二桌面",11,false);subtitle.setTag("muted");identity.addView(subtitle);railHeader.addView(identity,new LinearLayout.LayoutParams(0,-1,1));
-  railHeader.addView(transportButton("随机壁纸","wallpaper",()->wallpaper.randomize()),new LinearLayout.LayoutParams(dp(40),dp(44)));
-  railHeader.addView(transportButton("设置","settings",this::settingsDialog),new LinearLayout.LayoutParams(dp(40),dp(44)));
+  railHeader.addView(headerButton("最小化智UI","minimize",this::minimizeDesktop),new LinearLayout.LayoutParams(dp(40),dp(44)));
+  railHeader.addView(headerButton("退出智UI","exit",this::exitDesktop),new LinearLayout.LayoutParams(dp(40),dp(44)));
+  railHeader.addView(headerButton("随机壁纸","wallpaper",()->wallpaper.randomize()),new LinearLayout.LayoutParams(dp(40),dp(44)));
+  railHeader.addView(headerButton("设置","settings",this::settingsDialog),new LinearLayout.LayoutParams(dp(40),dp(44)));
   sidePanel.addView(railHeader,new LinearLayout.LayoutParams(-1,dp(58)));
   LinearLayout playback=new LinearLayout(activity);playback.setOrientation(LinearLayout.VERTICAL);decorateCard(playback);
   LinearLayout sideHeader=new LinearLayout(activity);sideHeader.setGravity(Gravity.CENTER_VERTICAL);sideHeader.setPadding(dp(10),0,dp(6),0);
   secondTitle=text("音乐",13,true);sideHeader.addView(secondTitle,new LinearLayout.LayoutParams(0,dp(36),1));sideHeader.addView(button("应用选项",this::secondOptions),new LinearLayout.LayoutParams(dp(68),dp(36)));playback.addView(sideHeader);
-  sideBody=new FrameLayout(activity);playback.addView(sideBody,new LinearLayout.LayoutParams(-1,0,1));media=new MediaCard(activity,this);sideBody.addView(media,new FrameLayout.LayoutParams(-1,-1));secondHost=new AppHost(activity);sideBody.addView(secondHost,new FrameLayout.LayoutParams(-1,-1));
+  sideBody=new FrameLayout(activity);playback.addView(sideBody,new LinearLayout.LayoutParams(-1,0,1));media=new MediaCard(activity,this);sideBody.addView(media,new FrameLayout.LayoutParams(-1,-1));secondHost=new AppHost(activity);secondHost.setOnPackageRemoved(this::handleSecondRemoved);sideBody.addView(secondHost,new FrameLayout.LayoutParams(-1,-1));
   LinearLayout.LayoutParams playPos=new LinearLayout.LayoutParams(-1,0,1);playPos.topMargin=dp(8);sidePanel.addView(playback,playPos);
   tyres=new TyreCard(activity,this);decorateCard(tyres);LinearLayout.LayoutParams tyrePos=new LinearLayout.LayoutParams(-1,dp(112));tyrePos.topMargin=dp(8);sidePanel.addView(tyres,tyrePos);
   TextView applications=iconButton("选择应用并分屏","split",()->pickApplication(false));LinearLayout.LayoutParams appsPos=new LinearLayout.LayoutParams(-1,dp(44));appsPos.topMargin=dp(8);sidePanel.addView(applications,appsPos);
   divider=new View(activity);divider.setContentDescription("拖动调整地图与应用比例");
   divider.setOnTouchListener((view,event)->{
-   int action=event.getActionMasked();if(action==MotionEvent.ACTION_DOWN){mapHost.cancelGesture();secondHost.cancelGesture();body.requestDisallowInterceptTouchEvent(true);}
+   int action=event.getActionMasked();if(action==MotionEvent.ACTION_DOWN){mapHost.cancelGesture();secondHost.cancelGesture();mapHost.setResizing(true);secondHost.setResizing(true);body.requestDisallowInterceptTouchEvent(true);}
    if(action==MotionEvent.ACTION_MOVE){int[] origin=new int[2];body.getLocationOnScreen(origin);float fraction=(event.getRawX()-origin[0])/Math.max(1,body.getWidth());float next=Policy.ratio(swapped?1-fraction:fraction);if(Math.abs(next-ratio)>0.02f){ratio=next;weights();}}
-   if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){prefs.edit().putFloat("map_ratio",ratio).apply();body.requestDisallowInterceptTouchEvent(false);}return true;
+   if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){prefs.edit().putFloat("map_ratio",ratio).apply();body.requestDisallowInterceptTouchEvent(false);mapHost.setResizing(false);secondHost.setResizing(false);}return true;
   });
   dock=new LinearLayout(activity);dock.setGravity(Gravity.CENTER_VERTICAL);dock.setTag("legacy-dock");dock.setPadding(dp(10),0,dp(10),0);
   addDock("应用列表","apps",()->openInternal("com.xy.launcher.AppLauncherActivity"));
@@ -194,7 +234,7 @@ public final class ModernDesktop {
   addDock("比例","ratio",this::ratioDialog);addDock("左右交换","swap",()->{swapped=!swapped;prefs.edit().putBoolean("swapped",swapped).apply();reorder();});
   addDock("原版设置","settings",this::originalSettings);addDock("桌面模式","mode",this::modeDialog);
   LinearLayout.LayoutParams dockPos=new LinearLayout.LayoutParams(-1,dp(48));dockPos.topMargin=dp(6);root.addView(dock,dockPos);
-  mapPackage=prefs.getString("map_package",installed(Policy.CLONE)?Policy.CLONE:MapBridge.selected(activity));secondPackage=prefs.getString("second_package","");
+  mapPackage=MapBridge.selectedModern(activity);secondPackage=prefs.getString("second_package","");
   if(mapPackage.equals(secondPackage)){secondPackage="";prefs.edit().remove("second_package").apply();}
   reorder();refreshTheme();
  }
@@ -224,20 +264,21 @@ public final class ModernDesktop {
    if(index==0){secondHost.select(secondPackage);secondHost.retry();}else openFullscreen(secondPackage);
   }).setNegativeButton("取消",null).show();
  }
- private void ratioDialog(){new DesktopDialogBuilder().setTitle("地图与应用比例").setItems(new String[]{"70 : 30","60 : 40","50 : 50","80 : 20"},(dialog,index)->{ratio=new float[]{0.7f,0.6f,0.5f,0.8f}[index];prefs.edit().putFloat("map_ratio",ratio).apply();weights();}).show();}
+ private void ratioDialog(){new DesktopDialogBuilder().setTitle("地图与应用比例").setItems(new String[]{"70 : 30","60 : 40","50 : 50","80 : 20","默认比例"},(dialog,index)->{ratio=new float[]{0.7f,0.6f,0.5f,0.8f,Policy.DEFAULT_RATIO}[index];prefs.edit().putFloat("map_ratio",ratio).apply();weights();}).show();}
  void pickApplication(boolean map){
   List<ResolveInfo> found=activity.getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
   LinkedHashMap<String,String> apps=new LinkedHashMap<>();
+  if(map&&installed(Policy.LANE_GUIDE))apps.put(Policy.LANE_GUIDE,label(Policy.LANE_GUIDE)+" · 人工驾驶车道导航");
   if(map&&installed(Policy.CLONE))apps.put(Policy.CLONE,label(Policy.CLONE)+" · 社区版");
   found.sort((a,b)->a.loadLabel(activity.getPackageManager()).toString().compareTo(b.loadLabel(activity.getPackageManager()).toString()));
   for(ResolveInfo app:found){String pkg=app.activityInfo.packageName;if(pkg.equals(activity.getPackageName())||(!map&&pkg.equals(mapPackage)))continue;apps.put(pkg,app.loadLabel(activity.getPackageManager()).toString());}
   if(apps.isEmpty()){Toast.makeText(activity,"没有找到可启动应用",Toast.LENGTH_LONG).show();return;}
   String[] packages=apps.keySet().toArray(new String[0]);String[] labels=new String[packages.length];for(int i=0;i<labels.length;i++)labels[i]=apps.get(packages[i])+"\n"+packages[i];
-  new DesktopDialogBuilder().setTitle(map?"选择桌面地图（优先社区版高德）":"选择第二应用").setItems(labels,(dialog,index)->{
+  new DesktopDialogBuilder().setTitle(map?"选择桌面地图（优先车道导航）":"选择第二应用").setItems(labels,(dialog,index)->{
    String pkg=packages[index];
    if(map){
     if(pkg.equals(secondPackage)){Toast.makeText(activity,"同一应用无法同时占用两个显示区，请先更换第二应用",Toast.LENGTH_LONG).show();return;}
-    mapPackage=pkg;prefs.edit().putString("map_package",pkg).apply();mapHost.select(pkg);syncMapTheme(false);
+    mapPackage=pkg;prefs.edit().putString("map_package",pkg).apply();mapHost.select(pkg);updateActive();syncMapTheme(false);
    }else{secondPackage=pkg;prefs.edit().putString("second_package",pkg).putBoolean("split",true).apply();split=true;expanded=false;layout();secondHost.select(pkg);}
   }).setNegativeButton("取消",null).show();
  }
@@ -251,12 +292,38 @@ public final class ModernDesktop {
  }
  private boolean installed(String pkg){try{activity.getPackageManager().getApplicationInfo(pkg,0);return true;}catch(Exception e){return false;}}
  private String label(String pkg){try{return activity.getPackageManager().getApplicationLabel(activity.getPackageManager().getApplicationInfo(pkg,0)).toString();}catch(Exception e){return pkg;}}
- private void navigate(String place){String uri=Policy.destination(mapPackage,place);if(uri==null){Toast.makeText(activity,"此地图未适配收藏地点，请在地图内操作",Toast.LENGTH_LONG).show();return;}mapHost.navigate(uri);}
- private void settingsDialog(){new DesktopDialogBuilder().setTitle("第二桌面设置").setItems(new String[]{"默认桌面模式","随机壁纸策略","选择地图应用","选择分屏应用","打开系统设置","外观：日间 / 夜间 / 跟随系统","高德地图主题联动","选择音乐应用","地图界面缩放","关于测试版"},(dialog,index)->{switch(index){case 0:modeDialog();break;case 1:wallpaperDialog();break;case 2:pickApplication(true);break;case 3:pickApplication(false);break;case 4:try{activity.startActivity(new Intent(Settings.ACTION_SETTINGS));}catch(Exception e){Toast.makeText(activity,"系统设置入口不可用",Toast.LENGTH_SHORT).show();}break;case 5:appearanceDialog();break;case 6:mapThemeDialog();break;case 7:pickMusicApplication();break;case 8:mapScaleDialog();break;default:new DesktopDialogBuilder().setTitle("智UI 1.1 · 第二模式 test14").setMessage("地图画面由所选应用实时提供。嵌入和触摸沿用原版 ADB / 辅助功能通道。\n\n外观与原桌面共享，支持高德日夜主题联动；胎压使用原车辆服务，未知读数显示 --。\n\n本包尚未通过驱逐舰05实机验收。").setPositiveButton("知道了",null).show();}}).show();}
+ private void navigate(String place){if(Policy.savedProtocol(mapPackage,place)!=null){mapHost.navigateSaved(place);return;}String uri=Policy.destination(mapPackage,place);if(uri==null){Toast.makeText(activity,"此地图未适配收藏地点，请在地图内操作",Toast.LENGTH_LONG).show();return;}mapHost.navigate(uri);}
+ private void settingsDialog(){new DesktopDialogBuilder().setTitle("第二桌面设置").setItems(new String[]{"默认桌面模式","随机壁纸策略","选择地图应用","选择分屏应用","打开系统设置","外观：日间 / 夜间 / 跟随系统","高德地图主题联动","选择音乐应用","地图界面缩放","关于测试版"},(dialog,index)->{switch(index){case 0:modeDialog();break;case 1:wallpaperDialog();break;case 2:pickApplication(true);break;case 3:pickApplication(false);break;case 4:try{activity.startActivity(new Intent(Settings.ACTION_SETTINGS));}catch(Exception e){Toast.makeText(activity,"系统设置入口不可用",Toast.LENGTH_SHORT).show();}break;case 5:appearanceDialog();break;case 6:mapThemeDialog();break;case 7:pickMusicApplication();break;case 8:mapScaleDialog();break;default:new DesktopDialogBuilder().setTitle("智UI · "+packageVersion()).setMessage("地图画面由所选应用实时提供。嵌入和触摸沿用原版 ADB / 辅助功能通道。\n\n外观与原桌面共享，支持高德日夜主题联动；胎压使用原车辆服务，未知读数显示 --。\n\n本包尚未通过驱逐舰05实机验收。").setPositiveButton("知道了",null).show();}}).show();}
+ private String packageVersion(){try{String name=activity.getPackageManager().getPackageInfo(activity.getPackageName(),0).versionName;if(name!=null&&!name.isEmpty())return name;}catch(Exception ignored){}return "1.1-mode2";}
+ private void cancelAllFullscreen(){externalLaunch.cancelFullscreen();if(mapHost!=null)mapHost.cancelFullscreen();if(secondHost!=null)secondHost.cancelFullscreen();}
+ private void releaseDisplays(){if(mapHost!=null)mapHost.releaseDisplay();if(secondHost!=null)secondHost.releaseDisplay();}
+ /** 最小化仅退后台并释放虚拟屏，不手动置 visible=false；若短时间内未真正切离前台则回滚 dismissed 门禁。 */
+ private void minimizeDesktop(){
+  cancelAllFullscreen();
+  if(DesktopTasks.minimize(activity)){
+   releaseDisplays();
+   handler.postDelayed(()->{if(!destroyed&&visible&&activity.hasWindowFocus())LegacyPip.cancelDismissHome();},1500L);
+  }
+ }
+ /** 退出前先取消挂起全屏防止误留 retainedFullscreen，并释放虚拟屏与隐藏原版悬浮栏。 */
+ private void exitDesktop(){cancelAllFullscreen();if(DesktopTasks.exit(activity))releaseDisplays();}
+ private void handleMapRemoved(){
+  if(destroyed)return;
+  String next=MapBridge.fallbackMap(activity);
+  if(next.equals(mapPackage))return;
+  if(next.equals(secondPackage)){secondPackage="";split=false;prefs.edit().remove("second_package").putBoolean("split",false).apply();}
+  mapPackage=next;prefs.edit().putString("map_package",next).apply();
+  if(mapHost!=null){mapHost.select(next);layout();syncMapTheme(false);}
+ }
+ private void handleSecondRemoved(){
+  if(destroyed)return;
+  secondPackage="";split=false;prefs.edit().remove("second_package").putBoolean("split",false).apply();
+  layout();
+ }
  private void appearanceDialog(){SharedPreferences original=activity.getSharedPreferences("launcher_prefs",0);int mode=original.getInt("theme_mode",2);new DesktopDialogBuilder().setTitle("桌面外观（与旧版共用）").setSingleChoiceItems(new String[]{"夜间","日间","跟随系统"},mode>=0&&mode<=2?mode:2,(dialog,index)->{boolean light=index==1||index==2&&(activity.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)!=Configuration.UI_MODE_NIGHT_YES;original.edit().putInt("theme_mode",index).putBoolean("light_mode",light).apply();LegacyStyle.refreshVehicleBars(light);dialog.dismiss();refreshTheme();}).setNegativeButton("取消",null).show();}
  private void mapScaleDialog(){
-  float current=Policy.mapScale(prefs.getFloat("map_ui_scale",0.85f));new DesktopDialogBuilder().setTitle("地图界面缩放")
-   .setSingleChoiceItems(new String[]{"85%（推荐）","100%（原始大小）"},current==1f?1:0,(dialog,index)->{float scale=index==0?0.85f:1f;prefs.edit().putFloat("map_ui_scale",scale).apply();mapHost.setUiScale(scale);dialog.dismiss();})
+  float current=Policy.mapScale(prefs.getFloat("map_ui_scale",1f));new DesktopDialogBuilder().setTitle("地图界面缩放")
+   .setSingleChoiceItems(new String[]{"85%","100%（原始大小，推荐）"},current==1f?1:0,(dialog,index)->{float scale=index==0?0.85f:1f;prefs.edit().putFloat("map_ui_scale",scale).apply();mapHost.setUiScale(scale);dialog.dismiss();})
    .setNegativeButton("取消",null).show();
  }
  private void mapThemeDialog(){new DesktopDialogBuilder().setTitle("高德地图主题联动").setSingleChoiceItems(new String[]{"跟随桌面日夜模式","保留高德自己的设置"},prefs.getBoolean("map_theme_sync",true)?0:1,(dialog,index)->{prefs.edit().putBoolean("map_theme_sync",index==0).apply();dialog.dismiss();syncMapTheme(true);if(index==1)Toast.makeText(activity,"已停止桌面联动，可在高德内调整地图主题",Toast.LENGTH_LONG).show();}).setNegativeButton("取消",null).show();}
@@ -275,15 +342,17 @@ public final class ModernDesktop {
  }
  private void initialWallpaper(){if(wallpaperInitialized||!visible)return;handler.removeCallbacks(startupWallpaper);handler.postDelayed(startupWallpaper,120);}
  private void applyInitialWallpaper(){if(!visible||destroyed)return;if(prefs.getInt("wallpaper_policy",2)==0)wallpaperInitialized=true;else wallpaper.randomize(()->wallpaperInitialized=true);}
- private void resume(){
-  if(destroyed)return;refreshTheme();boolean wasVisible=visible;visible=true;boolean returned=returnGate.resume(SystemClock.uptimeMillis());
+ private void resume(boolean retained){
+  if(destroyed)return;boolean returningExternal=retained|externalLaunch.returned();if(mapHost!=null)returningExternal|=mapHost.desktopReturned();if(secondHost!=null)returningExternal|=secondHost.desktopReturned();refreshTheme();boolean wasVisible=visible;visible=true;boolean returned=returnGate.resume(SystemClock.uptimeMillis());
   show(Policy.modern(prefs.getString("desktop_mode","classic")),false);
+  restoreClassicIfReady();
+  if(returningExternal&&!modern&&legacyTransition==null)LegacyPip.restoreVisible(activity);
   initialWallpaper();
   if(wallpaperInitialized&&!wasVisible&&returned&&prefs.getInt("wallpaper_policy",2)==2)handler.postDelayed(wallpaper::randomize,180);
  }
  private void stop(){
-  visible=false;PowerManager power=(PowerManager)activity.getSystemService(Context.POWER_SERVICE);returnGate.stop(power==null||power.isInteractive(),activity.isChangingConfigurations());wallpaper.cancelPending();handler.removeCallbacksAndMessages(null);
+  visible=false;externalLaunch.stopped();if(mapHost!=null)mapHost.desktopStopped();if(secondHost!=null)secondHost.desktopStopped();PowerManager power=(PowerManager)activity.getSystemService(Context.POWER_SERVICE);returnGate.stop(power==null||power.isInteractive(),activity.isChangingConfigurations());wallpaper.cancelPending();handler.removeCallbacksAndMessages(null);
   updateActive();
  }
- private void close(){destroyed=true;restoreClassicLayers();if(content.getViewTreeObserver().isAlive())content.getViewTreeObserver().removeOnPreDrawListener(classicMask);activity.getSharedPreferences("launcher_prefs",0).unregisterOnSharedPreferenceChangeListener(themeListener);for(AlertDialog dialog:new ArrayList<>(dialogs))dialog.dismiss();dialogs.clear();stop();wallpaper.close();if(mapHost!=null)mapHost.close();if(secondHost!=null)secondHost.close();mapTheme.close();if(root!=null)content.removeView(root);content.removeView(classicEntry);}
+ private void close(){activity.getWindow().setSoftInputMode(originalSoftInputMode);destroyed=true;restoreClassicLayers();if(content.getViewTreeObserver().isAlive())content.getViewTreeObserver().removeOnPreDrawListener(classicMask);activity.getSharedPreferences("launcher_prefs",0).unregisterOnSharedPreferenceChangeListener(themeListener);for(AlertDialog dialog:new ArrayList<>(dialogs))dialog.dismiss();dialogs.clear();stop();wallpaper.close();if(mapHost!=null)mapHost.close(true);if(secondHost!=null)secondHost.close(true);mapTheme.close();externalLaunch.close(true);releaseLegacyTransition();LegacyStyle.detachActivityContainers(activity);LegacyPip.clearMode();if(root!=null)content.removeView(root);content.removeView(classicEntry);}
 }

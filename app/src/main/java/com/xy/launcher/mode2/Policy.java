@@ -2,22 +2,35 @@ package com.xy.launcher.mode2;
 import java.util.*;
 /** Android-independent rules shared by the injected desktop and APK compatibility hooks. */
 public final class Policy {
+ public static final float DEFAULT_RATIO=0.76f;
  public static final String CLONE="com.autonavi.amapautoclone";
+ public static final String LANE_GUIDE="com.autonavi.laneguide";
  private Policy(){}
  public static boolean modern(String mode){return "modern".equals(mode);}
- public static boolean isMap(String pkg){return CLONE.equals(pkg)||"com.autonavi.amapauto".equals(pkg)||"com.byd.automap".equals(pkg)||"com.baidu.naviauto".equals(pkg)||"com.baidu.BaiduMap".equals(pkg)||"com.tencent.map.navicar".equals(pkg)||"com.tencent.map".equals(pkg);}
+ public static boolean isMap(String pkg){return LANE_GUIDE.equals(pkg)||CLONE.equals(pkg)||"com.autonavi.amapauto".equals(pkg)||"com.byd.automap".equals(pkg)||"com.baidu.naviauto".equals(pkg)||"com.baidu.BaiduMap".equals(pkg)||"com.tencent.map.navicar".equals(pkg)||"com.tencent.map".equals(pkg);}
  public static String[][] extendOptions(String[][] original){
   List<String[]> options=new ArrayList<>();if(original!=null)Collections.addAll(options,original);
-  for(String[] option:options)if(option!=null&&option.length>0&&CLONE.equals(option[0]))return options.toArray(new String[0][]);
-  options.add(new String[]{CLONE,"高德地图社区版（共存）"});return options.toArray(new String[0][]);
+  boolean clone=false,lane=false;
+  for(String[] option:options)if(option!=null&&option.length>0){clone|=CLONE.equals(option[0]);lane|=LANE_GUIDE.equals(option[0]);}
+  if(!clone)options.add(new String[]{CLONE,"高德地图社区版（共存）"});
+  if(!lane)options.add(0,new String[]{LANE_GUIDE,"高德车道导航（人工驾驶）"});
+  return options.toArray(new String[0][]);
  }
  public static String destination(String pkg,String place){
-  if(!CLONE.equals(pkg)&&!"com.autonavi.amapauto".equals(pkg))return null;
-  String dest="home".equals(place)?"home":"company".equals(place)?"crop":null;
-  return dest==null?null:"androidauto://navi2SpecialDest?sourceApplication=com.xy.launcher&dest="+dest;
+  boolean home="home".equals(place),company="company".equals(place);
+  if(!home&&!company)return null;
+  if(CLONE.equals(pkg)||"com.autonavi.amapauto".equals(pkg))return "androidauto://navi2SpecialDest?sourceApplication=com.xy.launcher&dest="+(home?"home":"crop");
+  if("com.byd.automap".equals(pkg))return home?"bydautomap://launch_go_home":"bydautomap://launch_go_company";
+  if("com.baidu.naviauto".equals(pkg)||"com.baidu.BaiduMap".equals(pkg))return "baidumap://map/navi/common?addr="+(home?"home":"company")+"&coord_type=bd09ll&src=andr.companyName.appName";
+  return null;
+ }
+ /** 人工驾驶车道导航 3.0.605.1 已核实的 MainActivity protocolCallProcess 参数。 */
+ public static String savedProtocol(String pkg,String place){
+  if(!LANE_GUIDE.equals(pkg))return null;
+  return "home".equals(place)?"protocol_type_go_home":"company".equals(place)?"protocol_type_go_company":null;
  }
  public static float ratio(float value){return Float.isNaN(value)||Float.isInfinite(value)?0.7f:Math.max(0.5f,Math.min(0.8f,value));}
- /** Only offered UI scales are accepted; corrupt/old preferences fall back to the new map default. */
+ /** 仅接受内置缩放选项（100% / 85%）；异常或旧偏好值安全回退为 85%，新安装默认读取 100%。 */
  public static float mapScale(float value){return value==1f?1f:0.85f;}
  public static int displayDensity(int deviceDensity,float uiScale){return Math.round(Math.max(120,Math.min(240,deviceDensity))*mapScale(uiScale));}
  public static float coordinate(float value,int source,int target){return source<=0||target<=0?0:Math.max(0,Math.min(target-1,value*target/source));}

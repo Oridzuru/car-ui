@@ -20,7 +20,7 @@ import static org.junit.Assert.*;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class DesktopTest {
  ActivityController<Activity> lifecycle;Activity activity;
- @Before public void setup(){lifecycle=Robolectric.buildActivity(Activity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("launcher_prefs",0).edit().clear().commit();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();com.xy.launcher.ipc.CoreServiceClient.requests.clear();com.xy.launcher.ipc.CoreServiceClient.parameters.clear();com.xy.launcher.ipc.CoreServiceClient.commands.clear();com.xy.launcher.ipc.CoreServiceClient.direct.clear();com.xy.launcher.ipc.CoreServiceClient.connected=true;com.xy.launcher.ipc.CoreServiceClient.rejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.asyncRejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.listeners.clear();}
+ @Before public void setup(){o.na.result="Status: ok";o.na.failure=null;o.na.commands.clear();lifecycle=Robolectric.buildActivity(Activity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("launcher_prefs",0).edit().clear().commit();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();activity.getSharedPreferences("pip_manager_prefs",0).edit().clear().commit();com.xy.launcher.ipc.CoreServiceClient.requests.clear();com.xy.launcher.ipc.CoreServiceClient.parameters.clear();com.xy.launcher.ipc.CoreServiceClient.commands.clear();com.xy.launcher.ipc.CoreServiceClient.direct.clear();com.xy.launcher.ipc.CoreServiceClient.connected=true;com.xy.launcher.ipc.CoreServiceClient.rejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.asyncRejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.listeners.clear();}
  @After public void cleanup(){ModernDesktop.destroyed(activity);lifecycle.pause().stop().destroy();}
  private TextView find(View view,String label){if(view instanceof TextView&&label.contentEquals(((TextView)view).getText()))return (TextView)view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=group.getChildCount()-1;i>=0;i--){View child=group.getChildAt(i);if(child.getVisibility()!=View.VISIBLE)continue;TextView got=find(child,label);if(got!=null)return got;}}return null;}
  private TextView button(String label){TextView view=find(activity.findViewById(android.R.id.content),label);assertNotNull("button: "+label,view);return view;}
@@ -147,6 +147,38 @@ public class DesktopTest {
  }
  private void tap(View target,float x,float y){MotionEvent down=MotionEvent.obtain(1,1,MotionEvent.ACTION_DOWN,x,y,0),up=MotionEvent.obtain(1,2,MotionEvent.ACTION_UP,x,y,0);target.dispatchTouchEvent(down);target.dispatchTouchEvent(up);Shadows.shadowOf(Looper.getMainLooper()).idle();down.recycle();up.recycle();}
 
+ @Test public void defaultRatioChoiceRestoresOriginalWeightsAndSurvivesRestart() throws Exception {
+  activity.getSharedPreferences("mode2_prefs",0).edit().putFloat("map_ratio",0.5f).putBoolean("swapped",true).commit();
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();button("比例").performClick();
+  AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();ListView list=dialog.getListView();int index=-1;
+  for(int n=0;n<list.getAdapter().getCount();n++)if("默认比例".equals(list.getAdapter().getItem(n)))index=n;
+  assertTrue("ratio picker must include default",index>=0);list.performItemClick(null,index,index);
+  assertEquals(0.76f,activity.getSharedPreferences("mode2_prefs",0).getFloat("map_ratio",0),0.00001f);
+  assertEquals(0.76f,((LinearLayout.LayoutParams)((View)field(desktop(),"mapPanel")).getLayoutParams()).weight,0.00001f);
+  assertTrue(activity.getSharedPreferences("mode2_prefs",0).getBoolean("swapped",false));
+  ModernDesktop.destroyed(activity);ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  assertEquals(0.76f,(Float)field(desktop(),"ratio"),0.00001f);
+ }
+ private void qqProgress(String title,long position,int state){
+  Intent intent=new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD");
+  intent.putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_state\",\"data\":{\"key_title\":\""+title+"\",\"key_artist\":[{\"singer\":\"歌手A&歌手B\"}],\"key_album\":\"测试专辑\",\"curr_time\":"+position+",\"total_time\":10000,\"state\":"+state+"}}}");activity.sendBroadcast(intent);Shadows.shadowOf(Looper.getMainLooper()).idle();
+ }
+ @Test public void qqActualProgressOverridesStaleSessionAndTracksPauseAndSeek() throws Exception {
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder().putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"测试曲").putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"歌手A / 歌手B").putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"测试专辑").putString("android.media.metadata.LYRIC","[00:00.000]开始\n[00:01.000]中间\n[00:03.000]末尾").putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,10000).build());
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder().setState(3,10000,1,SystemClock.elapsedRealtime()).build());MediaCard card=musicCard();
+  qqProgress("测试曲",1000,3);assertEquals("中间",((TextView)field(card,"lyric")).getText().toString());
+  card.measure(View.MeasureSpec.makeMeasureSpec(640,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(600,View.MeasureSpec.EXACTLY));card.layout(0,0,640,600);
+  assertNotNull("music card exposes elapsed and total",find(card,"00:01 / 00:10"));
+  assertEquals("播放",((TextView)field(card,"play")).getContentDescription().toString());
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3));assertEquals("pause must remain still","中间",((TextView)field(card,"lyric")).getText().toString());
+  qqProgress("测试曲",0,2);assertEquals("开始",((TextView)field(card,"lyric")).getText().toString());
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1200));assertEquals("中间",((TextView)field(card,"lyric")).getText().toString());
+  qqProgress("测试曲",0,3);assertEquals("开始",((TextView)field(card,"lyric")).getText().toString());
+  qqProgress("上一首",9000,2);assertEquals("late broadcast for another song must be ignored","开始",((TextView)field(card,"lyric")).getText().toString());
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(11));assertEquals("等待播放进度",((TextView)field(card,"lyric")).getText().toString());assertEquals("--:-- / --:--",((TextView)field(card,"progressTime")).getText().toString());
+  card.stop();qqProgress("测试曲",9000,2);assertEquals("",((TextView)field(card,"lyric")).getText().toString());
+ }
  @Test public void firstLaunchKeepsClassicAndModeChoiceSurvivesResume(){
   ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
   assertNull(find(activity.findViewById(android.R.id.content),"应用分屏"));
@@ -299,7 +331,7 @@ public class DesktopTest {
  @Test public void fullscreenLaunchMustAllowEmbeddedTaskReclaim() throws Exception {
   installCloneLauncher();activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putString("map_package",Policy.CLONE).commit();ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
   AppHost host=(AppHost)field(desktop(),"mapHost");SessionState state=(SessionState)field(host,"state");int ticket=state.begin();assertTrue(state.finish(ticket,true));
-  button("全屏打开").performClick();assertTrue("next resume must permit reparenting app into its display",state.begin()>=0);
+  button("全屏打开").performClick();java.util.concurrent.ExecutorService queue=(java.util.concurrent.ExecutorService)field(host,"worker");queue.submit(()->{}).get(3,java.util.concurrent.TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals("layout cannot reclaim external task",-1,state.begin());ModernDesktop.stopped(activity);ModernDesktop.resumed(activity);assertTrue("actual return permits reparenting app into its display",state.begin()>=0);
  }
  @Test public void cancellingTouchMustReleaseParentInterception() throws Exception {
   AppHost host=new AppHost(activity);SessionState started=(SessionState)field(host,"state");started.select("example.map");assertTrue(started.finish(started.begin(),true));final boolean[] blocked={false};FrameLayout parent=new FrameLayout(activity){@Override public void requestDisallowInterceptTouchEvent(boolean value){blocked[0]=value;super.requestDisallowInterceptTouchEvent(value);}};parent.addView(host);
@@ -324,13 +356,63 @@ public class DesktopTest {
   assertNotEquals("system night mode must recolor controls",day,button("桌面模式").getCurrentTextColor());assertSame("theme changes must preserve navigation display",original,field(desktop(),"mapHost"));
  }
 
+ private void installLaneLauncher(){
+  String name="com.autonavi.laneguide";PackageInfo pkg=new PackageInfo();pkg.packageName=name;pkg.applicationInfo=new ApplicationInfo();pkg.applicationInfo.packageName=name;pkg.applicationInfo.nonLocalizedLabel="高德车道导航";Shadows.shadowOf(activity.getPackageManager()).installPackage(pkg);
+  ResolveInfo resolved=new ResolveInfo();resolved.activityInfo=new ActivityInfo();resolved.activityInfo.packageName=name;resolved.activityInfo.name="com.byd.automap.activity.MainActivity";resolved.activityInfo.applicationInfo=pkg.applicationInfo;
+  Shadows.shadowOf(activity.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(name),resolved);
+ }
+ @Test public void installedLaneNavigationBecomesPersistedDefaultForBothDesktops() throws Exception {
+  installLaneLauncher();installCloneLauncher();
+  assertEquals("com.autonavi.laneguide",MapBridge.selected(activity));
+  assertEquals("com.autonavi.laneguide",activity.getSharedPreferences("launcher_prefs",0).getString("map_app_package",null));
+  assertEquals("com.autonavi.laneguide/com.byd.automap.activity.MainActivity",activity.getSharedPreferences("pip_manager_prefs",0).getString("pip_right_app",null));
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
+  assertEquals("com.autonavi.laneguide",field(desktop(),"mapPackage"));
+  assertEquals("com.autonavi.laneguide",activity.getSharedPreferences("mode2_prefs",0).getString("map_package",null));
+  ModernDesktop.destroyed(activity);ModernDesktop.attach(activity);ModernDesktop.resumed(activity);assertEquals("com.autonavi.laneguide",field(desktop(),"mapPackage"));
+ }
+ @Test public void laneDefaultPreservesExplicitClassicCardComponent(){
+  installLaneLauncher();activity.getSharedPreferences("pip_manager_prefs",0).edit().putString("pip_right_app","com.byd.automap/.activity.MainActivity").commit();
+  assertEquals("com.autonavi.laneguide",MapBridge.selected(activity));assertEquals("com.byd.automap/.activity.MainActivity",activity.getSharedPreferences("pip_manager_prefs",0).getString("pip_right_app",null));
+ }
+ @Test public void installingLaneNavigationPreservesExplicitChoicesInBothDesktops() throws Exception {
+  installLaneLauncher();activity.getSharedPreferences("launcher_prefs",0).edit().putString("map_app_package","com.byd.automap").commit();
+  activity.getSharedPreferences("mode2_prefs",0).edit().putString("map_package","example.map").commit();
+  assertEquals("com.byd.automap",MapBridge.selected(activity));ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();assertEquals("example.map",field(desktop(),"mapPackage"));
+  assertEquals("com.byd.automap",activity.getSharedPreferences("launcher_prefs",0).getString("map_app_package",null));
+ }
+ @Test public void missingLaneNavigationKeepsInstalledCloneAsDefault(){installCloneLauncher();assertEquals("com.autonavi.amapautoclone",MapBridge.selected(activity));}
+ @Test public void laneRouteKeepsEmbeddedDisplayAndBypassesJumpActivity() throws Exception {
+  installLaneLauncher();AppHost host=new AppHost(activity);try{host.select("com.autonavi.laneguide");Field display=AppHost.class.getDeclaredField("displayId");display.setAccessible(true);display.setInt(host,12);SessionState state=(SessionState)field(host,"state");assertTrue(state.finish(state.begin(),true));
+   o.na.commands.clear();host.navigate("bydautomap://navi?sourceApplication=com.xy.launcher&lon=113.0&lat=23.0&poiname=Test");((java.util.concurrent.ExecutorService)field(host,"worker")).submit(()->{}).get(3,java.util.concurrent.TimeUnit.SECONDS);
+   assertEquals(1,o.na.commands.size());String command=o.na.commands.get(0);assertTrue(command,command.contains("--display 12"));assertTrue(command,command.contains("-n 'com.autonavi.laneguide/com.byd.automap.activity.MainActivity'"));assertTrue(command,command.contains("-a android.intent.action.VIEW"));assertTrue(command,command.contains("-d 'bydautomap://navi?"));
+  }finally{host.close();}
+ }
+ @Test public void laneSavedDestinationsUseRealMainActivityProtocolOnEmbeddedDisplay() throws Exception {
+  installLaneLauncher();activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putString("map_package","com.autonavi.laneguide").commit();ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  AppHost host=(AppHost)field(desktop(),"mapHost");Field display=AppHost.class.getDeclaredField("displayId");display.setAccessible(true);display.setInt(host,12);SessionState state=(SessionState)field(host,"state");assertTrue(state.finish(state.begin(),true));
+  o.na.commands.clear();button("回家").performClick();button("去公司").performClick();((java.util.concurrent.ExecutorService)field(host,"worker")).submit(()->{}).get(3,java.util.concurrent.TimeUnit.SECONDS);
+  assertEquals(2,o.na.commands.size());assertTrue(o.na.commands.get(0),o.na.commands.get(0).contains("--es protocol_type 'protocol_type_go_home'"));assertTrue(o.na.commands.get(1),o.na.commands.get(1).contains("--es protocol_type 'protocol_type_go_company'"));
+  for(String command:o.na.commands){assertTrue(command,command.contains("--display 12"));assertTrue(command,command.contains("-n 'com.autonavi.laneguide/com.byd.automap.activity.MainActivity'"));assertFalse(command,command.contains("navi2SpecialDest"));}
+ }
+ @Test public void classicLaneHomeShortcutUsesVerifiedProtocolAndMainDisplay() throws Exception {
+  installLaneLauncher();assertTrue(MapBridge.navigateClone(activity,"home"));drainExternalOpen();org.robolectric.shadows.ShadowActivity.IntentForResult launch=Shadows.shadowOf(activity).getNextStartedActivityForResult();assertNotNull(launch);assertEquals("com.autonavi.laneguide",launch.intent.getComponent().getPackageName());assertEquals("com.byd.automap.activity.MainActivity",launch.intent.getComponent().getClassName());assertEquals("protocol_type_go_home",launch.intent.getStringExtra("protocol_type"));assertEquals(0,launch.options.getInt("android.activity.launchDisplayId",-1));
+ }
+ @Test public void laneFullscreenUsesOriginalClassInNewPackageAndReclaimsOnReturn() throws Exception {
+  installLaneLauncher();activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putString("map_package","com.autonavi.laneguide").commit();ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  AppHost host=(AppHost)field(desktop(),"mapHost");SessionState state=(SessionState)field(host,"state");assertTrue(state.finish(state.begin(),true));
+  assertTrue(MapBridge.openClone(activity));drainExternalOpen();org.robolectric.shadows.ShadowActivity.IntentForResult launch=Shadows.shadowOf(activity).getNextStartedActivityForResult();assertNotNull(launch);
+  assertEquals("com.autonavi.laneguide",launch.intent.getComponent().getPackageName());assertEquals("com.byd.automap.activity.MainActivity",launch.intent.getComponent().getClassName());assertEquals(0,launch.options.getInt("android.activity.launchDisplayId",-1));
+  ModernDesktop.stopped(activity);ModernDesktop.resumed(activity);assertFalse(state.started());assertTrue(state.begin()>=0);
+ }
  private void installCloneLauncher(){
   PackageInfo pkg=new PackageInfo();pkg.packageName=Policy.CLONE;pkg.applicationInfo=new ApplicationInfo();pkg.applicationInfo.packageName=pkg.packageName;pkg.applicationInfo.nonLocalizedLabel="高德地图";Shadows.shadowOf(activity.getPackageManager()).installPackage(pkg);
   ResolveInfo resolved=new ResolveInfo();resolved.activityInfo=new ActivityInfo();resolved.activityInfo.packageName=pkg.packageName;resolved.activityInfo.name="com.autonavi.amapauto.MainMapActivity";resolved.activityInfo.applicationInfo=pkg.applicationInfo;
   Shadows.shadowOf(activity.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg.packageName),resolved);
  }
- @Test public void legacyCloneNavigationExplicitlyTargetsMainDisplay() {
-  installCloneLauncher();activity.getSharedPreferences("launcher_prefs",0).edit().putString("map_app_package",Policy.CLONE).commit();assertTrue(MapBridge.navigateClone(activity,"home"));org.robolectric.shadows.ShadowActivity.IntentForResult launch=Shadows.shadowOf(activity).getNextStartedActivityForResult();assertNotNull(launch);assertEquals(Intent.ACTION_VIEW,launch.intent.getAction());assertNotNull("legacy shortcut must leave hidden virtual display",launch.options);assertEquals(0,launch.options.getInt("android.activity.launchDisplayId",-1));
+ private void drainExternalOpen() throws Exception {Object external=field(desktop(),"externalLaunch");((java.util.concurrent.ExecutorService)field(external,"worker")).submit(()->{}).get(3,java.util.concurrent.TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();}
+ @Test public void legacyCloneNavigationExplicitlyTargetsMainDisplay() throws Exception {
+  installCloneLauncher();activity.getSharedPreferences("launcher_prefs",0).edit().putString("map_app_package",Policy.CLONE).commit();assertTrue(MapBridge.navigateClone(activity,"home"));drainExternalOpen();org.robolectric.shadows.ShadowActivity.IntentForResult launch=Shadows.shadowOf(activity).getNextStartedActivityForResult();assertNotNull(launch);assertEquals(Intent.ACTION_VIEW,launch.intent.getAction());assertNotNull("legacy shortcut must leave hidden virtual display",launch.options);assertEquals(0,launch.options.getInt("android.activity.launchDisplayId",-1));
  }
  @Test public void choosingEmbeddedSecondAppAsMusicInvalidatesAndReclaimsItsTask() throws Exception {
   String pkg="com.tencent.qqmusiccar";PackageInfo pi=new PackageInfo();pi.packageName=pkg;pi.applicationInfo=new ApplicationInfo();pi.applicationInfo.packageName=pkg;pi.applicationInfo.nonLocalizedLabel="QQ音乐";Shadows.shadowOf(activity.getPackageManager()).installPackage(pi);ResolveInfo resolved=new ResolveInfo();resolved.activityInfo=new ActivityInfo();resolved.activityInfo.packageName=pkg;resolved.activityInfo.name=pkg+".app.activity.AppStarterActivity";resolved.activityInfo.applicationInfo=pi.applicationInfo;Shadows.shadowOf(activity.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg),resolved);
@@ -352,8 +434,8 @@ public class DesktopTest {
    assertEquals(4,com.xy.launcher.ipc.CoreServiceClient.direct.size());assertEquals(MotionEvent.ACTION_CANCEL,directParams(1).getInt("action"));assertEquals(2,directParams(1).getJSONArray("pointers").length());assertEquals(7,directParams(1).getJSONArray("pointers").getJSONObject(1).getInt("id"));assertEquals(MotionEvent.ACTION_DOWN,directParams(2).getInt("action"));assertEquals(MotionEvent.ACTION_UP,directParams(3).getInt("action"));
   }finally{host.close();}
  }
- @Test public void fullscreenExplicitlyTargetsMainDisplayInsteadOfReusingVirtualTask() {
-  installCloneLauncher();assertTrue(MapBridge.open(activity,Policy.CLONE));org.robolectric.shadows.ShadowActivity.IntentForResult launch=Shadows.shadowOf(activity).getNextStartedActivityForResult();assertNotNull(launch);assertNotNull("existing virtual-display task needs explicit launch options",launch.options);assertEquals(0,launch.options.getInt("android.activity.launchDisplayId",-1));
+ @Test public void fullscreenExplicitlyTargetsMainDisplayInsteadOfReusingVirtualTask() throws Exception {
+  installCloneLauncher();assertTrue(MapBridge.open(activity,Policy.CLONE));drainExternalOpen();org.robolectric.shadows.ShadowActivity.IntentForResult launch=Shadows.shadowOf(activity).getNextStartedActivityForResult();assertNotNull(launch);assertNotNull("existing virtual-display task needs explicit launch options",launch.options);assertEquals(0,launch.options.getInt("android.activity.launchDisplayId",-1));
  }
  @Test public void fullscreenWaitsForOutstandingEmbeddedCommand() throws Exception {
   installCloneLauncher();activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putString("map_package",Policy.CLONE).commit();ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
@@ -387,11 +469,11 @@ public class DesktopTest {
  }
 
  private void uiScale(AppHost host,float value) throws Exception {Method method=AppHost.class.getDeclaredMethod("setUiScale",float.class);method.setAccessible(true);method.invoke(host,value);}
- @Test public void mapScaleDefaultsTo85AndSecondAppKeepsItsOwnDensity() throws Exception {
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();assertEquals(.85f,(Float)field(field(desktop(),"mapHost"),"uiScale"),0f);assertEquals(1f,(Float)field(field(desktop(),"secondHost"),"uiScale"),0f);
+ @Test public void mapScaleDefaultsTo100AndSecondAppKeepsItsOwnDensity() throws Exception {
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();assertEquals(1f,(Float)field(field(desktop(),"mapHost"),"uiScale"),0f);assertEquals(1f,(Float)field(field(desktop(),"secondHost"),"uiScale"),0f);
  }
  @Test public void mapScalePickerRestores100AndPersistsAcrossRecreation() throws Exception {
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();Method menu=ModernDesktop.class.getDeclaredMethod("mapScaleDialog");menu.setAccessible(true);menu.invoke(desktop());AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertEquals(0,dialog.getListView().getCheckedItemPosition());dialog.getListView().performItemClick(null,1,1);assertEquals(1f,activity.getSharedPreferences("mode2_prefs",0).getFloat("map_ui_scale",0),0f);assertEquals(1f,(Float)field(field(desktop(),"mapHost"),"uiScale"),0f);ModernDesktop.destroyed(activity);ModernDesktop.attach(activity);ModernDesktop.resumed(activity);assertEquals(1f,(Float)field(field(desktop(),"mapHost"),"uiScale"),0f);assertEquals(1f,(Float)field(field(desktop(),"secondHost"),"uiScale"),0f);
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();Method menu=ModernDesktop.class.getDeclaredMethod("mapScaleDialog");menu.setAccessible(true);menu.invoke(desktop());AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertEquals(1,dialog.getListView().getCheckedItemPosition());dialog.getListView().performItemClick(null,1,1);assertEquals(1f,activity.getSharedPreferences("mode2_prefs",0).getFloat("map_ui_scale",0),0f);assertEquals(1f,(Float)field(field(desktop(),"mapHost"),"uiScale"),0f);ModernDesktop.destroyed(activity);ModernDesktop.attach(activity);ModernDesktop.resumed(activity);assertEquals(1f,(Float)field(field(desktop(),"mapHost"),"uiScale"),0f);assertEquals(1f,(Float)field(field(desktop(),"secondHost"),"uiScale"),0f);
  }
  @Test @Config(shadows=ReadySurface.class) public void initialMapDensityCreatesFullPixelViewportAt85Percent() throws Exception {
   AppHost host=new AppHost(activity);SurfaceView surface=(SurfaceView)host.getChildAt(0);ReadySurface owned=org.robolectric.shadow.api.Shadow.extract(surface);
@@ -501,4 +583,88 @@ public class DesktopTest {
   ModernDesktop.stopped(activity);ModernDesktop.resumed(activity);Shadows.shadowOf(Looper.getMainLooper()).idle();
   com.xy.launcher.ipc.CoreServiceClient.requests.get(com.xy.launcher.ipc.CoreServiceClient.requests.size()-1).onSuccess(pressures(245,246,247,248));Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals("fresh snapshot wins against previous subscription dispatcher", "245 kPa",tyreValues()[0].getText().toString());
  }
+ @Test public void embeddedEditorKeyboardDoesNotResizeItsHostAndClassicRestoresWindowMode() throws Exception {
+  int original=android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+  activity.getWindow().setSoftInputMode(original);
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
+  assertEquals(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,activity.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST);
+  button("原版设置").performClick();
+  assertEquals(original,activity.getWindow().getAttributes().softInputMode);
+ }
+
+ private void finishLaunchWorker(AppHost host)throws Exception{((java.util.concurrent.ExecutorService)field(host,"worker")).submit(()->{}).get(3,java.util.concurrent.TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();}
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void startupAdbDelayRecoversWithoutManualRetry()throws Exception{
+  AppHost host=densityHost(false);try{o.na.result=null;host.select(Policy.CLONE);finishLaunchWorker(host);assertFalse(host.isStarted());o.na.result="Status: ok";Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));finishLaunchWorker(host);assertTrue("map recovers once ADB becomes ready",host.isStarted());}finally{releaseDensityHost(host);}
+ }
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void pendingStartupRetryCannotReclaimTaskAfterLeaving()throws Exception{
+  AppHost host=densityHost(false);try{o.na.result=null;host.select(Policy.CLONE);finishLaunchWorker(host);host.setActive(false);int count=o.na.commands.size();o.na.result="Status: ok";Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10));finishLaunchWorker(host);assertEquals(count,o.na.commands.size());assertFalse(host.isStarted());}finally{releaseDensityHost(host);}
+ }
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void permanentLaunchErrorIsNotRetried()throws Exception{
+  AppHost host=densityHost(false);try{o.na.result="Error: Permission Denial";host.select(Policy.CLONE);finishLaunchWorker(host);int count=o.na.commands.size();Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(30));finishLaunchWorker(host);assertEquals(count,o.na.commands.size());assertFalse(host.isStarted());}finally{releaseDensityHost(host);}
+ }
+
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void packageReplacementRefreshesEmbeddedTaskWithoutManualRetry()throws Exception{
+  AppHost host=densityHost(false);try{host.select(Policy.CLONE);finishLaunchWorker(host);assertTrue(host.isStarted());int count=o.na.commands.size();activity.sendBroadcast(new Intent(Intent.ACTION_PACKAGE_REPLACED,android.net.Uri.parse("package:"+Policy.CLONE)));Shadows.shadowOf(Looper.getMainLooper()).idle();finishLaunchWorker(host);assertTrue("replace must relaunch the removed Activity",o.na.commands.size()>count);assertTrue(host.isStarted());}finally{releaseDensityHost(host);}
+ }
+
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void unavailableAdbStopsAfterThreeAutomaticRetries()throws Exception{
+  AppHost host=densityHost(false);try{o.na.result=null;host.select(Policy.CLONE);finishLaunchWorker(host);for(int i=0;i<3;i++){Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5));finishLaunchWorker(host);}int count=o.na.commands.size();assertEquals(4,count);Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(30));finishLaunchWorker(host);assertEquals(count,o.na.commands.size());assertFalse(host.isStarted());assertTrue(((TextView)field(host,"message")).getText().toString().contains("ADB"));}finally{releaseDensityHost(host);}
+ }
+
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void firstDesktopWaitsForCmdToolsInitialization()throws Exception{
+  AppHost host=densityHost(false);try{o.na.failure=new IllegalStateException("CmdTools未初始化，请先调用initialize()");host.select(Policy.CLONE);finishLaunchWorker(host);assertFalse(host.isStarted());o.na.failure=null;Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));finishLaunchWorker(host);assertTrue("initialization race must recover automatically",host.isStarted());}finally{o.na.failure=null;releaseDensityHost(host);}
+ }
+ @Test public void cloneDefaultSeedsLegacyCardWhenEmpty(){
+  installCloneLauncher();
+  assertEquals(Policy.CLONE,MapBridge.selected(activity));
+  assertEquals(Policy.CLONE+"/com.autonavi.amapauto.MainMapActivity",activity.getSharedPreferences("pip_manager_prefs",0).getString("pip_right_app",null));
+ }
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void dividerDragDefersVirtualDisplayResizeUntilRelease()throws Exception{
+  AppHost host=densityHost(false);try{
+   Object display=field(host,"display");ResizeDisplay boundary=org.robolectric.shadow.api.Shadow.extract(display);
+   host.setResizing(true);
+   host.getChildAt(0).layout(0,0,300,100);host.surfaceChanged(((SurfaceView)host.getChildAt(0)).getHolder(),0,300,100);
+   host.getChildAt(0).layout(0,0,360,100);host.surfaceChanged(((SurfaceView)host.getChildAt(0)).getHolder(),0,360,100);
+   assertEquals("拖动分割线期间不应高频触发 resize",0,boundary.attempts);
+   host.setResizing(false);
+   assertEquals("松手后应一次性按最终尺寸 resize",1,boundary.attempts);
+   assertEquals(360,boundary.appliedWidth);
+  }finally{releaseDensityHost(host);}
+ }
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void repeatedResizeFailureRecreatesDamagedDisplayAndRelaunches()throws Exception{
+  AppHost host=densityHost(true);try{
+   host.select(Policy.CLONE);finishLaunchWorker(host);assertTrue(host.isStarted());
+   Object damaged=field(host,"display");o.na.commands.clear();
+   host.getChildAt(0).layout(0,0,320,100);host.surfaceChanged(((SurfaceView)host.getChildAt(0)).getHolder(),0,320,100);
+   assertSame("首次瞬时失败保留原显示区供重试",damaged,field(host,"display"));
+   host.getChildAt(0).layout(0,0,340,100);host.surfaceChanged(((SurfaceView)host.getChildAt(0)).getHolder(),0,340,100);
+   finishLaunchWorker(host);
+   assertNotSame("连续失败说明句柄已损坏，自动重建必须释放并创建新显示区",damaged,field(host,"display"));
+   assertEquals(340,(int)(Integer)field(host,"width"));
+   assertTrue("重建新显示区后必须重置启动态并将应用拉到新 displayId",!o.na.commands.isEmpty()&&o.na.commands.get(o.na.commands.size()-1).contains("--display "+host.displayId()));
+   assertTrue(host.isStarted());
+  }finally{releaseDensityHost(host);}
+ }
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void navigateAdbUnreadyShowsFailureToast()throws Exception{
+  AppHost host=densityHost(false);try{
+   host.select(Policy.CLONE);finishLaunchWorker(host);assertTrue(host.isStarted());
+   o.na.result="CmdTools未初始化，请先调用initialize()";
+   host.navigate("androidauto://navi2SpecialDest?sourceApplication=com.xy.launcher&dest=home");
+   finishLaunchWorker(host);
+   assertEquals("地图未能打开收藏地点，请在高德内设置回家/公司",org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+  }finally{o.na.result="Status: ok";releaseDensityHost(host);}
+ }
+ @Test public void uninstallingCurrentMapFallsBackToInstalledMap()throws Exception{
+  installCloneLauncher();installLaneLauncher();
+  activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putString("map_package",Policy.LANE_GUIDE).commit();
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  assertEquals(Policy.LANE_GUIDE,field(desktop(),"mapPackage"));
+  Shadows.shadowOf(activity.getPackageManager()).removePackage(Policy.LANE_GUIDE);
+  Intent removed=new Intent(Intent.ACTION_PACKAGE_REMOVED,android.net.Uri.parse("package:"+Policy.LANE_GUIDE));
+  removed.putExtra(Intent.EXTRA_REPLACING,false);
+  activity.sendBroadcast(removed);Shadows.shadowOf(Looper.getMainLooper()).idle();
+  assertEquals("当前地图被卸载后应自动回退到已安装的备选地图",Policy.CLONE,field(desktop(),"mapPackage"));
+  assertEquals(Policy.CLONE,activity.getSharedPreferences("mode2_prefs",0).getString("map_package",""));
+ }
+
 }
