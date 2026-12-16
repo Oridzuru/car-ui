@@ -19,9 +19,26 @@ for signature,hook in [('onCreate(Landroid/os/Bundle;)V','attach'),('onResume()V
  method(activity,'.method public final '+signature,lambda body,h=hook:before_returns(body,'\n    invoke-static/range {p0 .. p0}, Lcom/xy/launcher/mode2/ModernDesktop;->'+h+'(Landroid/app/Activity;)V\n'))
 for signature,hook in [('onStop()V','stopped'),('onDestroy()V','destroyed')]:
  method(activity,'.method public final '+signature,lambda body,h=hook:re.sub(r'(    \.locals \d+\n)',r'\1\n    invoke-static/range {p0 .. p0}, Lcom/xy/launcher/mode2/ModernDesktop;->'+h+'(Landroid/app/Activity;)V\n',body,count=1))
+# 单点触摸入口守卫：封死壁纸左右滑复活后门，并在第 2 页双指命中虚拟屏时绕过原版 60dp 垂直劫持。
+method(activity,'.method public final dispatchTouchEvent(Landroid/view/MotionEvent;)Z',lambda body:re.sub(r'(    \.locals \d+\n)',r'\1'+'''
+    invoke-static/range {p0 .. p1}, Lcom/xy/launcher/mode2/ModernDesktop;->dispatchTouch(Landroid/app/Activity;Landroid/view/MotionEvent;)Z
+    move-result v0
+    if-eqz v0, :mode2_original_dispatch_touch
+    return v0
+    :mode2_original_dispatch_touch
+''',body,count=1))
 registry=ROOT/'smali/o/mu0.smali'
 old='    sput-object v1, Lo/mu0;->ϓ:[[Ljava/lang/String;'
 once(registry,old,'    invoke-static {v1}, Lcom/xy/launcher/mode2/Policy;->extendOptions([[Ljava/lang/String;)[[Ljava/lang/String;\n    move-result-object v1\n\n'+old)
+# 原版小部件栏在第二桌面隐藏态下禁止开启 LAYER_TYPE_HARDWARE 离屏显存层；传 null 避免误置旧 PiP 激活标记。
+method(registry,'.method public final ξ()V',lambda body:re.sub(r'(    \.locals \d+\n)',r'\1'+'''
+    const/4 v0, 0x0
+    invoke-static {v0}, Lcom/xy/launcher/mode2/LegacyPip;->allowed(Landroid/content/Context;)Z
+    move-result v0
+    if-nez v0, :mode2_widget_layer_allowed
+    return-void
+    :mode2_widget_layer_allowed
+''',body,count=1))
 # The original card reads this getter directly, independently of mode2's preferences.
 # Use the shared persisted default; stored user selections remain authoritative.
 method(registry,'.method public static Π(Landroid/content/Context;)Ljava/lang/String;',lambda body:''' .method public static Π(Landroid/content/Context;)Ljava/lang/String;
@@ -73,9 +90,13 @@ method(ROOT/'smali/o/q60.smali','.method public final ͼ()V',lambda body:body.re
     invoke-virtual {v0, v1}, Landroid/view/View;->setOnTouchListener(Landroid/view/View$OnTouchListener;)V''',1))
 method(ROOT/'smali/o/q60.smali','.method public final Π()V',lambda body:re.sub(r'(    \.locals \d+\n)',r'\1\n    invoke-static {p0}, Lcom/xy/launcher/mode2/LegacyTouch;->release(Ljava/lang/Object;)V\n',body,count=1))
 method(ROOT/'smali/o/q60.smali','.method public final ΰ(Z)V',lambda body:re.sub(r'(    \.locals \d+\n)',r'\1\n    if-eqz p1, :mode2_legacy_touch_show\n    invoke-static {p0}, Lcom/xy/launcher/mode2/LegacyTouch;->cancel(Ljava/lang/Object;)V\n    :mode2_legacy_touch_show\n',body,count=1))
-# The existing async wallpaper loader tells the new module when its actual file list is ready.
+# 原版壁纸加载器构造 Adapter 前合并内置精选壁纸，直接将 offscreenPageLimit 压为 -1 避免冷启多解 2 张废壁纸，并在 setAdapter 后通知 mode2。
+old_rs0='    new-instance v9, Lo/rs0;'
+once(ROOT/'smali/o/ag.smali',old_rs0,'    invoke-static {v0, v1}, Lcom/xy/launcher/mode2/ModernDesktop;->prepareWallpapers(Landroid/content/Context;Ljava/util/List;)V\n\n'+old_rs0)
 old='    invoke-virtual {v10, v9}, Landroidx/viewpager2/widget/ViewPager2;->setAdapter(Lo/sb0;)V'
 once(ROOT/'smali/o/ag.smali',old,old+'\n    invoke-static {v0}, Lcom/xy/launcher/mode2/ModernDesktop;->wallpaperReady(Landroid/content/Context;)V\n')
+old_offscreen='    invoke-virtual {v10, v5}, Landroidx/viewpager2/widget/ViewPager2;->setOffscreenPageLimit(I)V'
+once(ROOT/'smali/o/ag.smali',old_offscreen,'    const/4 v11, -0x1\n    invoke-virtual {v10, v11}, Landroidx/viewpager2/widget/ViewPager2;->setOffscreenPageLimit(I)V')
 ns='http://schemas.android.com/apk/res/android';ET.register_namespace('android',ns)
 manifest=ROOT/'AndroidManifest.xml';tree=ET.parse(manifest);root=tree.getroot()
 # Launcher-query visibility for the explicit user-operated application picker; no new permission.

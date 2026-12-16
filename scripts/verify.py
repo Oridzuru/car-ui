@@ -24,15 +24,44 @@ with zipfile.ZipFile(original) as before,zipfile.ZipFile(apk) as after:
  results['size_bytes']=apk.stat().st_size
  results['injected_dex_matches_build']=after.read('classes2.dex')==(root/'apk/classes2.dex').read_bytes()
 signature=subprocess.run([str(bt/'apksigner'),'verify','--verbose','--print-certs',str(apk)],text=True,capture_output=True,env=env)
-(output/'signature.txt').write_text(signature.stdout+signature.stderr);results['signature_verified']=signature.returncode==0 and '7398e8724d863102ed99c9d14e2625dc94d69bc3f79c5d5c1da0bda61fc4cad7' in signature.stdout
+(output/'signature.txt').write_text(signature.stdout+signature.stderr)
+# 严格比对签名证书完整 64 位 SHA-256 指纹：若本机已配置签名则仅校验该指定签名，未配置时回退默认发布指纹。
+default_digest='7398e8724d863102ed99c9d14e2625dc94d69bc3f79c5d5c1da0bda61fc4cad7'
+configured_signing=None
+try:configured_signing=signing()
+except RuntimeError:configured_signing=None
+if configured_signing is not None:
+ key,password,alias=configured_signing
+ kt=subprocess.run([str(JAVA_HOME/'bin/keytool'),'-list','-v','-keystore',str(key),'-alias',alias,'-storepass:file',str(password)],text=True,capture_output=True,env=env)
+ m=re.search(r'SHA256:\s*([0-9A-Fa-f:]+)',kt.stdout)
+ parsed=m.group(1).replace(':','').lower() if m else ''
+ expected_digest=parsed if len(parsed)==64 else ''
+else:
+ expected_digest=default_digest
+actual_digests={m.group(1).lower() for m in re.finditer(r'certificate SHA-256 digest:\s*([0-9a-fA-F]{64})',signature.stdout)}
+results['signature_verified']=signature.returncode==0 and bool(expected_digest) and actual_digests=={expected_digest}
 align=subprocess.run([str(bt/'zipalign'),'-c','-p','4',str(apk)],capture_output=True,text=True);results['zipalign_verified']=align.returncode==0
 badging=subprocess.check_output([str(bt/'aapt'),'dump','badging',str(apk)],text=True);(output/'apk-metadata.txt').write_text(badging)
 results['package_version_ok']=f"name='com.xy.launcher' versionCode='{VERSION_CODE}' versionName='{VERSION_NAME}'" in badging
 results['min_target_sdk_preserved']="sdkVersion:'24'" in badging and "targetSdkVersion:'34'" in badging
 verify=BUILD/'verify-apk'
-expected={'MainActivity.smali':['->attach(Landroid/app/Activity;)V','->resumed(Landroid/app/Activity;)V','->stopped(Landroid/app/Activity;)V','->destroyed(Landroid/app/Activity;)V','->configured(Landroid/app/Activity;)V'], 'NavBarService.smali':['->navigateClone(Landroid/content/Context;Ljava/lang/String;)Z','->navigateClone(Landroid/content/Context;Z)Z','->barsHidden()Z','->syncBarsIfHidden(Ljava/lang/Object;)V']}
+expected={'MainActivity.smali':['->attach(Landroid/app/Activity;)V','->resumed(Landroid/app/Activity;)V','->stopped(Landroid/app/Activity;)V','->destroyed(Landroid/app/Activity;)V','->configured(Landroid/app/Activity;)V','->dispatchTouch(Landroid/app/Activity;Landroid/view/MotionEvent;)Z'], 'NavBarService.smali':['->navigateClone(Landroid/content/Context;Ljava/lang/String;)Z','->navigateClone(Landroid/content/Context;Z)Z','->barsHidden()Z','->syncBarsIfHidden(Ljava/lang/Object;)V']}
 results['roundtrip_lifecycle_hooks']=all(all(h in (verify/'smali/com/xy/launcher'/n).read_text() for h in hooks) for n,hooks in expected.items())
-results['roundtrip_injected_classes']=all((verify/'smali_classes2/com/xy/launcher/mode2'/f'{name}.smali').exists() for name in ['ModernDesktop','AppHost','MediaCard','Wallpaper','Policy','SessionState','MapBridge','LegacyStyle','DesktopIcon','MapTheme','TyreCard','ReceiverCompat','CoreInput','CoreTouch','LyricTimeline','LegacyPip','LegacyTouch','DesktopTasks','ExternalLaunch'])
+# 校验 o/ag.smali（壁纸合并、就绪回调与 offscreenPageLimit=-1）与 o/mu0.smali（ξ()V 离屏硬件层守卫）。
+def smali_ops(text):return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith(('.','#'))]
+ag_ops=smali_ops((verify/'smali/o/ag.smali').read_text())
+ag_prepare_ok=any('Lcom/xy/launcher/mode2/ModernDesktop;->prepareWallpapers(Landroid/content/Context;Ljava/util/List;)V' in op for op in ag_ops)
+ag_ready_ok=any('Lcom/xy/launcher/mode2/ModernDesktop;->wallpaperReady(Landroid/content/Context;)V' in op for op in ag_ops)
+ag_offscreen_ok=any(ag_ops[i]=='const/4 v11, -0x1' and ag_ops[i+1]=='invoke-virtual {v10, v11}, Landroidx/viewpager2/widget/ViewPager2;->setOffscreenPageLimit(I)V' for i in range(len(ag_ops)-1))
+mu0_text=(verify/'smali/o/mu0.smali').read_text()
+mu0_sig='.method public final ξ()V'
+mu0_start=mu0_text.find(mu0_sig)
+mu0_ops=smali_ops(mu0_text[mu0_start:mu0_text.index('.end method',mu0_start)]) if mu0_start>=0 else []
+mu0_branch=re.fullmatch(r'if-nez v0, (:\w+)',mu0_ops[3]) if len(mu0_ops)>5 else None
+mu0_layer_guard_ok=(len(mu0_ops)>5 and mu0_ops[0]=='const/4 v0, 0x0' and 'Lcom/xy/launcher/mode2/LegacyPip;->allowed(Landroid/content/Context;)Z' in mu0_ops[1] and mu0_ops[2]=='move-result v0' and bool(mu0_branch) and mu0_ops[4]=='return-void' and mu0_ops[5]==mu0_branch[1])
+results['roundtrip_perf_hooks_details']={'ag_prepare_wallpapers':ag_prepare_ok,'ag_wallpaper_ready':ag_ready_ok,'ag_offscreen_limit_minus_one':ag_offscreen_ok,'mu0_widget_layer_guard':mu0_layer_guard_ok}
+results['roundtrip_perf_hooks']=all(results['roundtrip_perf_hooks_details'].values())
+results['roundtrip_injected_classes']=all((verify/'smali_classes2/com/xy/launcher/mode2'/f'{name}.smali').exists() for name in ['ModernDesktop','DesktopTheme','DesktopDialogs','DesktopPager','AppHost','MediaCard','Wallpaper','Policy','SessionState','MapBridge','LegacyStyle','DesktopIcon','MapTheme','TyreCard','ReceiverCompat','CoreInput','CoreTouch','LyricTimeline','LegacyPip','LegacyTouch','DesktopTasks','ExternalLaunch'])
 results['compile_only_stubs_excluded']=all(p.relative_to(verify/'smali_classes2').as_posix().startswith('com/xy/launcher/mode2/') for p in (verify/'smali_classes2').rglob('*.smali')) and not any(p.stem.endswith('Test') for p in (verify/'smali_classes2').rglob('*.smali'))
 # All untouched original dex classes must decode to identical text. Resource IDs are preserved by Apktool.
 allowed={'com/xy/launcher/MainActivity.smali','com/xy/launcher/NavBarService.smali','o/mu0.smali','o/m10.smali','o/q60.smali','o/ag.smali','o/mz.smali','o/s50.smali','o/z50.smali','o/m70.smali','o/s10.smali','o/d80.smali'}
@@ -75,7 +104,7 @@ results['usage_notice_plain']=usage in notice and not any(term in notice for ter
 results['about_plain']=usage in settings and not any(term in settings for term in promo)
 output.joinpath('verification.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n')
 print(json.dumps(results,ensure_ascii=False,indent=2))
-checks=['legacy_pip_ownership_guards','expected_dex_members','injected_dex_matches_build','zip_crc_ok','original_assets_native_unchanged','signature_verified','zipalign_verified','package_version_ok','min_target_sdk_preserved','roundtrip_lifecycle_hooks','roundtrip_injected_classes','compile_only_stubs_excluded','all_original_classes_retained','resource_ids_preserved','original_permissions_preserved','unrelated_original_classes_unchanged','original_adb_class_unchanged','injected_no_phone_adb_address','usage_notice_plain','about_plain']
+checks=['legacy_pip_ownership_guards','expected_dex_members','injected_dex_matches_build','zip_crc_ok','original_assets_native_unchanged','signature_verified','zipalign_verified','package_version_ok','min_target_sdk_preserved','roundtrip_lifecycle_hooks','roundtrip_perf_hooks','roundtrip_injected_classes','compile_only_stubs_excluded','all_original_classes_retained','resource_ids_preserved','original_permissions_preserved','unrelated_original_classes_unchanged','original_adb_class_unchanged','injected_no_phone_adb_address','usage_notice_plain','about_plain']
 require_checks(results,checks+['core_touch_patch_scoped'])
 
 (verify/'verified.sha256').write_text(results['sha256']+'\n')

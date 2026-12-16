@@ -20,11 +20,14 @@ import static org.junit.Assert.*;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class DesktopTest {
  ActivityController<Activity> lifecycle;Activity activity;
- @Before public void setup(){o.na.result="Status: ok";o.na.failure=null;o.na.commands.clear();lifecycle=Robolectric.buildActivity(Activity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("launcher_prefs",0).edit().clear().commit();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();activity.getSharedPreferences("pip_manager_prefs",0).edit().clear().commit();com.xy.launcher.ipc.CoreServiceClient.requests.clear();com.xy.launcher.ipc.CoreServiceClient.parameters.clear();com.xy.launcher.ipc.CoreServiceClient.commands.clear();com.xy.launcher.ipc.CoreServiceClient.direct.clear();com.xy.launcher.ipc.CoreServiceClient.connected=true;com.xy.launcher.ipc.CoreServiceClient.rejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.asyncRejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.listeners.clear();}
- @After public void cleanup(){ModernDesktop.destroyed(activity);lifecycle.pause().stop().destroy();}
+ @Before public void setup(){o.na.result="Status: ok";o.na.failure=null;o.na.commands.clear();MediaCard.resetDefaultMusicCheck();lifecycle=Robolectric.buildActivity(Activity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("launcher_prefs",0).edit().clear().commit();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();activity.getSharedPreferences("pip_manager_prefs",0).edit().clear().commit();com.xy.launcher.ipc.CoreServiceClient.requests.clear();com.xy.launcher.ipc.CoreServiceClient.parameters.clear();com.xy.launcher.ipc.CoreServiceClient.commands.clear();com.xy.launcher.ipc.CoreServiceClient.direct.clear();com.xy.launcher.ipc.CoreServiceClient.connected=true;com.xy.launcher.ipc.CoreServiceClient.rejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.asyncRejectDirectOnce=false;com.xy.launcher.ipc.CoreServiceClient.listeners.clear();}
+ @After public void cleanup(){ModernDesktop.destroyed(activity);LegacyPip.mode(activity,false);LegacyPip.desktopReturned(activity);LegacyPip.restoreBarsIfHidden();lifecycle.pause().stop().destroy();}
  private TextView find(View view,String label){if(view instanceof TextView&&label.contentEquals(((TextView)view).getText()))return (TextView)view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=group.getChildCount()-1;i>=0;i--){View child=group.getChildAt(i);if(child.getVisibility()!=View.VISIBLE)continue;TextView got=find(child,label);if(got!=null)return got;}}return null;}
+ private View findDesc(View view,String desc){if(view.getContentDescription()!=null&&desc.contentEquals(view.getContentDescription()))return view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=group.getChildCount()-1;i>=0;i--){View child=group.getChildAt(i);if(child.getVisibility()!=View.VISIBLE)continue;View got=findDesc(child,desc);if(got!=null)return got;}}return null;}
  private TextView button(String label){TextView view=find(activity.findViewById(android.R.id.content),label);assertNotNull("button: "+label,view);return view;}
- private void chooseModern(){button("桌面模式").performClick();AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();dialog.getListView().performItemClick(null,1,1);}
+ private void chooseModern(){try{desktop().switchToPage(1,false);}catch(Exception e){throw new RuntimeException(e);}}
+ private void chooseClassic(){try{desktop().switchToPage(0,false);}catch(Exception e){throw new RuntimeException(e);}}
+ private void openSettingsItem(String prefix){View btn=findDesc(activity.findViewById(android.R.id.content),"设置");assertNotNull("settings button",btn);btn.performClick();AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertNotNull("settings dialog",dialog);ListView list=dialog.getListView();int idx=-1;for(int i=0;i<list.getAdapter().getCount();i++)if(list.getAdapter().getItem(i).toString().startsWith(prefix)){idx=i;break;}assertTrue("settings item: "+prefix,idx>=0);list.performItemClick(null,idx,idx);}
  private android.media.session.MediaController musicSession(String pkg,int state) {
   android.media.session.MediaSession session=new android.media.session.MediaSession(activity,"test-"+pkg);
   android.media.session.MediaController c=new android.media.session.MediaController(activity,session.getSessionToken());
@@ -122,12 +125,25 @@ public class DesktopTest {
  }
 
  @Test public void transparentModernDesktopHidesClassicCardsAndRestoresTheirOwnState() throws Exception {
-  FrameLayout original=new FrameLayout(activity);activity.setContentView(original);View wallpaper=new View(activity),widgets=new View(activity),pip=new View(activity),vehicle=new View(activity);wallpaper.setId(101);widgets.setId(102);pip.setId(103);vehicle.setId(104);widgets.setAlpha(0.8f);widgets.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);for(View item:new View[]{wallpaper,widgets,pip,vehicle})original.addView(item);
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);ModernDesktop ui=desktop();java.util.Map<String,View> originals=(java.util.Map<String,View>)field(ui,"classicLayers");originals.put("widget_bar_container",widgets);originals.put("pip_container",pip);
-  chooseModern();original.getViewTreeObserver().dispatchOnPreDraw();assertTrue("invisible classic cards must not sit above the modern touch plane",widgets.getZ()<0);assertEquals(0,widgets.getAlpha(),0.001);assertEquals(0,pip.getAlpha(),0.001);assertEquals(1,wallpaper.getAlpha(),0.001);assertEquals(1,vehicle.getAlpha(),0.001);assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,widgets.getImportantForAccessibility());
-  // Original service can re-show the container; mode mask still hides it on the next frame.
-  widgets.setVisibility(View.VISIBLE);widgets.setAlpha(1);original.getViewTreeObserver().dispatchOnPreDraw();assertEquals(0,widgets.getAlpha(),0.001);
-  button("原版设置").performClick();assertEquals(0.8f,widgets.getAlpha(),0.001);assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES,widgets.getImportantForAccessibility());assertEquals(View.VISIBLE,widgets.getVisibility());
+  lifecycle.pause().stop().destroy();lifecycle=(ActivityController)Robolectric.buildActivity(OriginalHostActivity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();
+  FrameLayout original=new FrameLayout(activity);activity.setContentView(original);View wallpaper=new View(activity),clock=new View(activity),pip=new View(activity),widgets=new View(activity),vehicle=new View(activity);
+  View[] all={wallpaper,clock,pip,widgets,vehicle};for(int i=0;i<all.length;i++){all[i].setId(101+i);original.addView(all[i],new FrameLayout.LayoutParams(-1,-1));}
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);ModernDesktop ui=desktop();DesktopPager pager=(DesktopPager)field(ui,"pager");
+  assertSame("原版时钟应无损收拢进 page0",pager.page0,clock.getParent());
+  assertSame("原版小组件应无损收拢进 page0",pager.page0,widgets.getParent());
+  assertSame("原版画中画应无损收拢进 page0",pager.page0,pip.getParent());
+  assertSame("收拢后 findViewById 必须仍可命中防悬浮窗回退",widgets,activity.findViewById(104));
+  assertTrue("车控浮层保持在翻页容器之上",original.indexOfChild(pager)<original.indexOfChild(vehicle));
+  original.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));original.layout(0,0,1920,1080);
+  chooseModern();
+  assertEquals("切至第 2 页后 page0 应置 INVISIBLE 跳过绘制",View.INVISIBLE,pager.page0.getVisibility());
+  assertEquals("切至第 2 页后 page0 应停放在屏幕外防止双指误判",1920f,pager.page0.getTranslationX(),0.01f);
+  assertEquals(View.VISIBLE,wallpaper.getVisibility());assertEquals(View.VISIBLE,vehicle.getVisibility());
+  openSettingsItem("返回第 1 页");
+  assertEquals(View.VISIBLE,pager.page0.getVisibility());
+  assertEquals(0f,pager.page0.getTranslationX(),0.01f);
+  assertEquals("第 1 页落定时第 2 页 SurfaceView 祖先链保持 VISIBLE",View.VISIBLE,((View)field(ui,"mapHost")).getVisibility());
+  assertNull("第 1 页落定时离屏第 2 页 UI 按钮不可被可见树查到",find(activity.findViewById(android.R.id.content),"应用分屏"));
  }
 
  public static class OriginalHostActivity extends Activity {
@@ -140,24 +156,24 @@ public class DesktopTest {
  @Test public void namedOriginalLayersCannotStealModernTouchesAndVehicleOverlayStillWorks() throws Exception {
   lifecycle.pause().stop().destroy();lifecycle=(ActivityController)Robolectric.buildActivity(OriginalHostActivity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();
   FrameLayout original=new FrameLayout(activity);activity.setContentView(original);final int[] oldClicks={0},vehicleClicks={0};View[] layers=new View[5];for(int i=0;i<5;i++){layers[i]=new View(activity);layers[i].setId(101+i);original.addView(layers[i],new FrameLayout.LayoutParams(-1,-1));}layers[3].setOnClickListener(v->oldClicks[0]++);layers[4].setOnClickListener(v->vehicleClicks[0]++);layers[4].setVisibility(View.GONE);
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();View root=(View)field(desktop(),"root");assertSame("use the real original wallpaper parent",original,root.getParent());assertTrue("vehicle overlay stays above modern root",original.indexOfChild(root)<original.indexOfChild(layers[4]));
-  original.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));original.layout(0,0,1920,1080);original.getViewTreeObserver().dispatchOnPreDraw();
-  tap(original,40,400);assertEquals("transparent old widgets cannot receive input",0,oldClicks[0]);layers[4].setVisibility(View.VISIBLE);original.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));original.layout(0,0,1920,1080);tap(original,40,400);assertEquals("original vehicle overlay remains interactive",1,vehicleClicks[0]);layers[4].setVisibility(View.GONE);
-  button("原版设置").performClick();tap(original,40,400);assertEquals("classic widgets regain their inputs",1,oldClicks[0]);assertEquals(0,layers[3].getTranslationZ(),0.001);
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();DesktopPager pager=(DesktopPager)field(desktop(),"pager");assertSame("use the real original wallpaper parent",original,pager.getParent());assertTrue("vehicle overlay stays above pager",original.indexOfChild(pager)<original.indexOfChild(layers[4]));
+  original.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));original.layout(0,0,1920,1080);
+  tap(original,40,400);assertEquals("offscreen invisible page0 widgets cannot receive input",0,oldClicks[0]);layers[4].setVisibility(View.VISIBLE);original.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));original.layout(0,0,1920,1080);tap(original,40,400);assertEquals("original vehicle overlay remains interactive",1,vehicleClicks[0]);layers[4].setVisibility(View.GONE);
+  openSettingsItem("返回第 1 页");tap(original,40,400);assertEquals("classic widgets regain their inputs",1,oldClicks[0]);
  }
  private void tap(View target,float x,float y){MotionEvent down=MotionEvent.obtain(1,1,MotionEvent.ACTION_DOWN,x,y,0),up=MotionEvent.obtain(1,2,MotionEvent.ACTION_UP,x,y,0);target.dispatchTouchEvent(down);target.dispatchTouchEvent(up);Shadows.shadowOf(Looper.getMainLooper()).idle();down.recycle();up.recycle();}
 
  @Test public void defaultRatioChoiceRestoresOriginalWeightsAndSurvivesRestart() throws Exception {
   activity.getSharedPreferences("mode2_prefs",0).edit().putFloat("map_ratio",0.5f).putBoolean("swapped",true).commit();
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();button("比例").performClick();
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();openSettingsItem("地图与应用比例");
   AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();ListView list=dialog.getListView();int index=-1;
-  for(int n=0;n<list.getAdapter().getCount();n++)if("默认比例".equals(list.getAdapter().getItem(n)))index=n;
+  for(int n=0;n<list.getAdapter().getCount();n++)if(list.getAdapter().getItem(n).toString().contains("默认比例"))index=n;
   assertTrue("ratio picker must include default",index>=0);list.performItemClick(null,index,index);
-  assertEquals(0.76f,activity.getSharedPreferences("mode2_prefs",0).getFloat("map_ratio",0),0.00001f);
-  assertEquals(0.76f,((LinearLayout.LayoutParams)((View)field(desktop(),"mapPanel")).getLayoutParams()).weight,0.00001f);
+  assertEquals(Policy.DEFAULT_RATIO,activity.getSharedPreferences("mode2_prefs",0).getFloat("map_ratio",0),0.00001f);
+  assertEquals(Policy.DEFAULT_RATIO,((LinearLayout.LayoutParams)((View)field(desktop(),"mapPanel")).getLayoutParams()).weight,0.00001f);
   assertTrue(activity.getSharedPreferences("mode2_prefs",0).getBoolean("swapped",false));
   ModernDesktop.destroyed(activity);ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
-  assertEquals(0.76f,(Float)field(desktop(),"ratio"),0.00001f);
+  assertEquals(Policy.DEFAULT_RATIO,(Float)field(desktop(),"ratio"),0.00001f);
  }
  private void qqProgress(String title,long position,int state){
   Intent intent=new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD");
@@ -176,7 +192,7 @@ public class DesktopTest {
   Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1200));assertEquals("中间",((TextView)field(card,"lyric")).getText().toString());
   qqProgress("测试曲",0,3);assertEquals("开始",((TextView)field(card,"lyric")).getText().toString());
   qqProgress("上一首",9000,2);assertEquals("late broadcast for another song must be ignored","开始",((TextView)field(card,"lyric")).getText().toString());
-  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(11));assertEquals("等待播放进度",((TextView)field(card,"lyric")).getText().toString());assertEquals("--:-- / --:--",((TextView)field(card,"progressTime")).getText().toString());
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(61));assertEquals("等待播放进度",((TextView)field(card,"lyric")).getText().toString());assertEquals("--:-- / --:--",((TextView)field(card,"progressTime")).getText().toString());
   card.stop();qqProgress("测试曲",9000,2);assertEquals("",((TextView)field(card,"lyric")).getText().toString());
  }
  @Test public void firstLaunchKeepsClassicAndModeChoiceSurvivesResume(){
@@ -187,18 +203,17 @@ public class DesktopTest {
   assertNotNull(button("应用分屏"));ModernDesktop.stopped(activity);ModernDesktop.resumed(activity);assertNotNull(button("应用分屏"));
  }
  @Test public void openingOriginalSettingsMustNotReplaceSavedDefault(){
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();button("原版设置").performClick();
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();openSettingsItem("返回第 1 页");
   assertEquals("modern",activity.getSharedPreferences("mode2_prefs",0).getString("desktop_mode",""));
  }
  @Test public void returningToClassicRespectsLatestOriginalClockPreference() throws Exception {
   ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
   Field instances=ModernDesktop.class.getDeclaredField("instances");instances.setAccessible(true);Object ui=((java.util.Map<?,?>)instances.get(null)).get(activity);
-  // The original resource-backed clock is an external View boundary in this resource-free test.
   TextView originalClock=new TextView(activity);Field clock=ModernDesktop.class.getDeclaredField("originalClock");clock.setAccessible(true);clock.set(ui,originalClock);
   for(boolean showClock:new boolean[]{false,true}){
-   chooseModern();button("原版设置").performClick();
+   chooseModern();openSettingsItem("返回第 1 页");
    activity.getSharedPreferences("launcher_prefs",0).edit().putBoolean("clock_visible",showClock).commit();
-   originalClock.setVisibility(showClock?View.VISIBLE:View.GONE); // actual original settings callback
+   originalClock.setVisibility(showClock?View.VISIBLE:View.GONE);
    ModernDesktop.stopped(activity);activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","classic").commit();ModernDesktop.resumed(activity);
    assertEquals("original clock choice survives returning to classic",showClock?View.VISIBLE:View.GONE,originalClock.getVisibility());
   }
@@ -207,7 +222,7 @@ public class DesktopTest {
   ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
   View content=activity.findViewById(android.R.id.content);content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));content.layout(0,0,1920,1080);
   TextView expand=button("放大");assertTrue(expand.getHeight()>0);expand.performClick();assertNotNull(button("还原"));button("还原").performClick();assertNotNull(button("放大"));
-  button("比例").performClick();AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();dialog.getListView().performItemClick(null,2,2);assertEquals(0.5f,activity.getSharedPreferences("mode2_prefs",0).getFloat("map_ratio",0),0.001f);
+  openSettingsItem("地图与应用比例");AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();dialog.getListView().performItemClick(null,3,3);assertEquals(0.5f,activity.getSharedPreferences("mode2_prefs",0).getFloat("map_ratio",0),0.001f);
  }
  @Test public void persistedSplitHasRecoveryForSecondApplication(){
   activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putBoolean("split",true).putString("second_package","example.music").commit();
@@ -351,9 +366,9 @@ public class DesktopTest {
 
  @Test public void resumedDesktopAdoptsNightThemeWithoutRecreatingMap() throws Exception {
   android.content.res.Configuration config=new android.content.res.Configuration(activity.getResources().getConfiguration());config.uiMode=android.content.res.Configuration.UI_MODE_NIGHT_NO;activity.getResources().updateConfiguration(config,activity.getResources().getDisplayMetrics());
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();int day=button("桌面模式").getCurrentTextColor();AppHost original=(AppHost)field(desktop(),"mapHost");
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();int day=button("回家").getCurrentTextColor();AppHost original=(AppHost)field(desktop(),"mapHost");
   config.uiMode=android.content.res.Configuration.UI_MODE_NIGHT_YES;activity.getResources().updateConfiguration(config,activity.getResources().getDisplayMetrics());ModernDesktop.resumed(activity);
-  assertNotEquals("system night mode must recolor controls",day,button("桌面模式").getCurrentTextColor());assertSame("theme changes must preserve navigation display",original,field(desktop(),"mapHost"));
+  assertNotEquals("system night mode must recolor controls",day,button("回家").getCurrentTextColor());assertSame("theme changes must preserve navigation display",original,field(desktop(),"mapHost"));
  }
 
  private void installLaneLauncher(){
@@ -495,7 +510,7 @@ public class DesktopTest {
  }
 
  @Test public void destroyingDesktopDismissesItsOpenDialogs(){
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);button("桌面模式").performClick();AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertTrue(dialog.isShowing());ModernDesktop.destroyed(activity);assertFalse("Activity destruction must release desktop-owned dialog windows",dialog.isShowing());
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();findDesc(activity.findViewById(android.R.id.content),"设置").performClick();AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();assertTrue(dialog.isShowing());ModernDesktop.destroyed(activity);assertFalse("Activity destruction must release desktop-owned dialog windows",dialog.isShowing());
  }
 
  @Test public void failedFullscreenMustNotReactivateHiddenSecondApplication() throws Exception {
@@ -508,14 +523,14 @@ public class DesktopTest {
   activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").commit();ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
   View content=activity.findViewById(android.R.id.content);content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));content.layout(0,0,1920,1080);
   AppHost host=(AppHost)field(desktop(),"mapHost");assertTrue("map needs at least 740px height at head-unit resolution",host.getHeight()>=740);
-  float scale=activity.getResources().getDisplayMetrics().scaledDensity;assertTrue("dock text should be normal size",button("左右交换").getTextSize()/scale<=13);
+  float scale=activity.getResources().getDisplayMetrics().scaledDensity;assertTrue("map bar text should stay compact",button("回家").getTextSize()/scale<=13);
  }
  @Test public void manualLightThemeMustMatchOriginalDesktopEvenWhenSystemIsDark() throws Exception {
   activity.getSharedPreferences("launcher_prefs",0).edit().clear().putInt("theme_mode",1).putBoolean("light_mode",true).commit();
   android.content.res.Configuration config=new android.content.res.Configuration(activity.getResources().getConfiguration());config.uiMode=android.content.res.Configuration.UI_MODE_NIGHT_NO;activity.getResources().updateConfiguration(config,activity.getResources().getDisplayMetrics());
-  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();int day=button("桌面模式").getCurrentTextColor();
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();int day=button("回家").getCurrentTextColor();
   config.uiMode=android.content.res.Configuration.UI_MODE_NIGHT_YES;activity.getResources().updateConfiguration(config,activity.getResources().getDisplayMetrics());ModernDesktop.configured(activity);
-  assertEquals("manual original light mode must win over system night",day,button("桌面模式").getCurrentTextColor());
+  assertEquals("manual original light mode must win over system night",day,button("回家").getCurrentTextColor());
  }
  private TextView[] tyreValues() throws Exception {return (TextView[])field(field(desktop(),"tyres"),"values");}
  private org.json.JSONObject pressures(int fl,int fr,int rl,int rr) throws Exception {return new org.json.JSONObject().put("fl",fl).put("fr",fr).put("rl",rl).put("rr",rr);}
@@ -588,7 +603,7 @@ public class DesktopTest {
   activity.getWindow().setSoftInputMode(original);
   ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
   assertEquals(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,activity.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST);
-  button("原版设置").performClick();
+  openSettingsItem("返回第 1 页");
   assertEquals(original,activity.getWindow().getAttributes().softInputMode);
  }
 
@@ -665,6 +680,548 @@ public class DesktopTest {
   activity.sendBroadcast(removed);Shadows.shadowOf(Looper.getMainLooper()).idle();
   assertEquals("当前地图被卸载后应自动回退到已安装的备选地图",Policy.CLONE,field(desktop(),"mapPackage"));
   assertEquals(Policy.CLONE,activity.getSharedPreferences("mode2_prefs",0).getString("map_package",""));
+ }
+
+ private void swipe(View target,float fromX,float toX,float y){
+  long t=SystemClock.uptimeMillis();
+  MotionEvent down=MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,fromX,y,0);
+  target.dispatchTouchEvent(down);down.recycle();
+  int steps=6;
+  for(int i=1;i<=steps;i++){
+   float x=fromX+(toX-fromX)*i/steps;
+   MotionEvent move=MotionEvent.obtain(t,t+i*16L,MotionEvent.ACTION_MOVE,x,y,0);
+   target.dispatchTouchEvent(move);move.recycle();
+  }
+  MotionEvent up=MotionEvent.obtain(t,t+(steps+1)*16L,MotionEvent.ACTION_UP,toX,y,0);
+  target.dispatchTouchEvent(up);up.recycle();
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+ }
+
+ @Test @Config(qualifiers="w960dp-h540dp-xhdpi") public void bidirectionalCircularSwipeSwitchesPagesAndPersistsMode() throws Exception {
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  View content=activity.findViewById(android.R.id.content);
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  content.layout(0,0,1920,1080);
+  DesktopPager pager=(DesktopPager)field(desktop(),"pager");
+  assertEquals("首次冷启动默认停留在第 1 页",0,pager.currentPage());
+  // 第 1 页向左滑超过 22% 宽度 -> 翻到第 2 页
+  swipe(pager,1400,600,400);
+  assertEquals("左滑应进入第 2 页",1,pager.currentPage());
+  assertEquals("modern",activity.getSharedPreferences("mode2_prefs",0).getString("desktop_mode",""));
+  assertEquals(0f,pager.page1.getTranslationX(),0.001f);
+  assertEquals(1920f,pager.page0.getTranslationX(),0.001f);
+  // 第 2 页在 44dp 融色地图底条上继续向左滑 -> 循环回第 1 页
+  View mapBar=(View)field(desktop(),"mapBar");
+  android.graphics.Rect barRect=new android.graphics.Rect();mapBar.getDrawingRect(barRect);pager.offsetDescendantRectToMyCoords(mapBar,barRect);
+  swipe(pager,1200,400,barRect.centerY());
+  assertEquals("第 2 页继续左滑应循环回第 1 页",0,pager.currentPage());
+  assertEquals("classic",activity.getSharedPreferences("mode2_prefs",0).getString("desktop_mode",""));
+  // 再次翻回第 2 页后向右滑也应回到第 1 页
+  swipe(pager,1400,600,400);
+  assertEquals(1,pager.currentPage());
+  swipe(pager,400,1200,barRect.centerY());
+  assertEquals("第 2 页右滑也应回到第 1 页",0,pager.currentPage());
+ }
+
+ @Test public void abnormalTyrePressureHighlightsCellAndToggleHidesBar() throws Exception {
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
+  com.xy.launcher.ipc.CoreServiceClient.requests.get(0).onSuccess(pressures(245,198,292,248));
+  Shadows.shadowOf(Looper.getMainLooper()).idle();
+  View[] cells=(View[])field(field(desktop(),"tyres"),"cells");
+  assertEquals("tyre-cell",cells[0].getTag());
+  assertEquals("低于 210 kPa 触发异常红框预警","tyre-cell-warn",cells[1].getTag());
+  assertEquals("高于 280 kPa 触发异常红框预警","tyre-cell-warn",cells[2].getTag());
+  assertEquals("tyre-cell",cells[3].getTag());
+  openSettingsItem("隐藏右侧胎压条");
+  assertEquals(View.GONE,((View)field(desktop(),"tyres")).getVisibility());
+  assertFalse(activity.getSharedPreferences("mode2_prefs",0).getBoolean("show_tyres",true));
+  openSettingsItem("显示右侧胎压条");
+  assertEquals(View.VISIBLE,((View)field(desktop(),"tyres")).getVisibility());
+ }
+
+ @Test public void dispatchTouchBypassesTwoFingerInMapHostAndDelegatesThreeFingers() throws Exception {
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
+  View content=activity.findViewById(android.R.id.content);
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  content.layout(0,0,1920,1080);
+  AppHost map=(AppHost)field(desktop(),"mapHost");
+  int[] loc=new int[2];map.getLocationInWindow(loc);
+  MotionEvent.PointerProperties[] p2={new MotionEvent.PointerProperties(),new MotionEvent.PointerProperties()};p2[0].id=0;p2[1].id=1;
+  MotionEvent.PointerCoords[] c2={new MotionEvent.PointerCoords(),new MotionEvent.PointerCoords()};
+  c2[0].x=loc[0]+80;c2[0].y=loc[1]+80;c2[1].x=loc[0]+200;c2[1].y=loc[1]+160;
+  MotionEvent twoDown=MotionEvent.obtain(10,10,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),2,p2,c2,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+  try{
+   ModernDesktop.dispatchTouch(activity,twoDown);
+   assertTrue("第 2 页地图区双指应开启直透标志绕过原版 60dp 劫持",(Boolean)field(desktop(),"twoFingerBypass"));
+  }finally{twoDown.recycle();}
+  MotionEvent.PointerProperties[] p3={new MotionEvent.PointerProperties(),new MotionEvent.PointerProperties(),new MotionEvent.PointerProperties()};
+  MotionEvent.PointerCoords[] c3={new MotionEvent.PointerCoords(),new MotionEvent.PointerCoords(),new MotionEvent.PointerCoords()};
+  for(int i=0;i<3;i++){p3[i].id=i;c3[i].x=loc[0]+100+i*40;c3[i].y=loc[1]+100;}
+  MotionEvent threeDown=MotionEvent.obtain(10,20,MotionEvent.ACTION_POINTER_DOWN|(2<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),3,p3,c3,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+  try{
+   assertFalse("三指手势必须交还原版 MainActivity 处理空调风量/温度",ModernDesktop.dispatchTouch(activity,threeDown));
+   assertFalse((Boolean)field(desktop(),"twoFingerBypass"));
+  }finally{threeDown.recycle();}
+  // 侧翼栏（非地图区）双指也必须走直透，防止越界误触原版 60dp PiP 开关
+  MotionEvent.PointerCoords[] sideCoords={new MotionEvent.PointerCoords(),new MotionEvent.PointerCoords()};
+  sideCoords[0].x=1700;sideCoords[0].y=300;sideCoords[1].x=1760;sideCoords[1].y=380;
+  MotionEvent sideTwo=MotionEvent.obtain(20,20,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),2,p2,sideCoords,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+  try{
+   ModernDesktop.dispatchTouch(activity,sideTwo);
+   assertTrue("第 2 页侧翼区双指也应直透 Window 防止误弹旧版 PiP",(Boolean)field(desktop(),"twoFingerBypass"));
+  }finally{sideTwo.recycle();}
+ }
+
+ @Test @Config(qualifiers="w960dp-h540dp-xhdpi") public void collapsedOrEmptyPipContainerNeverBlocksPage0SwipeOrDoubleTap() throws Exception {
+  lifecycle.pause().stop().destroy();lifecycle=(ActivityController)Robolectric.buildActivity(OriginalHostActivity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();
+  FrameLayout original=new FrameLayout(activity);activity.setContentView(original);
+  View wp=new View(activity),clock=new View(activity),widgets=new View(activity),vehicle=new View(activity);
+  FrameLayout pipContainer=new FrameLayout(activity);
+  wp.setId(101);clock.setId(102);pipContainer.setId(103);widgets.setId(104);vehicle.setId(105);
+  original.addView(wp,new FrameLayout.LayoutParams(-1,-1));
+  original.addView(clock,new FrameLayout.LayoutParams(200,100));
+  original.addView(pipContainer,new FrameLayout.LayoutParams(-1,-1));
+  original.addView(widgets,new FrameLayout.LayoutParams(400,100,Gravity.BOTTOM));
+  original.addView(vehicle,new FrameLayout.LayoutParams(-1,-1));vehicle.setVisibility(View.GONE);
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  original.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  original.layout(0,0,1920,1080);
+  DesktopPager pager=(DesktopPager)field(desktop(),"pager");
+  // 1) 原版关闭 PiP 后外层 pip_container 仍为 VISIBLE 空壳 -> 不得阻塞全屏左滑翻页
+  swipe(pager,1200,500,400);
+  assertEquals("空壳 VISIBLE pip_container 不得锁死第 1 页翻页",1,pager.currentPage());
+  chooseClassic();
+  // 2) 原版双指上滑收起 PiP（内部 pip_dual_root alpha=0f + translationX=width+64dp）-> 同样不得阻塞翻页
+  View pipRoot=new View(activity);pipRoot.setAlpha(0f);pipRoot.setTranslationX(2048f);
+  pipContainer.addView(pipRoot,new FrameLayout.LayoutParams(-1,-1));
+  original.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  original.layout(0,0,1920,1080);
+  swipe(pager,1200,500,400);
+  assertEquals("已收起的 pip_dual_root 不得锁死第 1 页翻页",1,pager.currentPage());
+ }
+
+ public static class FakeObfuscatedRv extends FrameLayout {
+  int cacheSize=-1;
+  FakeObfuscatedRv(Context c){super(c);}
+  public void setItemViewCacheSize(int size){cacheSize=size;}
+ }
+ public static class FakeObfuscatedPager extends FrameLayout {
+  public boolean \u038e=true;
+  int offscreenLimit=1;
+  FakeObfuscatedPager(Context c){super(c);addView(new FakeObfuscatedRv(c));}
+  public void setUserInputEnabled(boolean v){\u038e=v;}
+  public void setOffscreenPageLimit(int limit){offscreenLimit=limit;}
+ }
+ @Test public void wallpaperLockAndOptimizeSupportR8ObfuscatedViewPager2() throws Exception {
+  lifecycle.pause().stop().destroy();lifecycle=(ActivityController)Robolectric.buildActivity(OriginalHostActivity.class).setup();activity=lifecycle.get();activity.getSharedPreferences("mode2_prefs",0).edit().clear().commit();
+  FrameLayout original=new FrameLayout(activity);activity.setContentView(original);
+  FakeObfuscatedPager wp=new FakeObfuscatedPager(activity);wp.setId(101);
+  original.addView(wp,new FrameLayout.LayoutParams(-1,-1));
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  assertFalse("通过真实混淆字段 Ύ 探测并成功关闭 ViewPager2 滑动",wp.\u038e);
+  // 模拟原版 o/ag：在 wallpaperReady 返回后原地把 offscreenLimit 覆写为 1
+  ModernDesktop.wallpaperReady(activity);
+  wp.setOffscreenPageLimit(1);
+  Shadows.shadowOf(Looper.getMainLooper()).idle();
+  assertEquals("延迟执行的 optimizePager 必须在原版覆写后压回 -1",-1,wp.offscreenLimit);
+  assertEquals("内部 RecyclerView 缓存必须压为 0",0,((FakeObfuscatedRv)wp.getChildAt(0)).cacheSize);
+ }
+
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void foregroundPageSwitchKeepsStartedDisplayWithoutRelaunchOrOverlay() throws Exception {
+  AppHost host=densityHost(false);
+  try{
+   host.select(Policy.CLONE);finishLaunchWorker(host);
+   assertTrue(host.isStarted());
+   assertEquals(View.GONE,((View)field(host,"message")).getVisibility());
+   o.na.commands.clear();
+   // 前台从第 2 页切回第 1 页再切回第 2 页（未经历 desktopStopped）
+   host.setActive(false);
+   host.setActive(true);
+   finishLaunchWorker(host);
+   assertTrue("前台双页切换应保持已启动态不触发遮罩",host.isStarted());
+   assertEquals(View.GONE,((View)field(host,"message")).getVisibility());
+   assertTrue("前台双页切换不得白跑阻塞式 am start-activity",o.na.commands.isEmpty());
+  }finally{releaseDensityHost(host);}
+ }
+
+ @Test @Config(qualifiers="w960dp-h540dp-xhdpi") public void draggingFromPage0ToPage1ShowsSideChromeWithoutJumping() throws Exception {
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  View content=activity.findViewById(android.R.id.content);
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  content.layout(0,0,1920,1080);
+  DesktopPager pager=(DesktopPager)field(desktop(),"pager");
+  // 从第 1 页向左拖 200px 但暂不松手（此时 modern 仍为 false）
+  long t=SystemClock.uptimeMillis();
+  MotionEvent d=MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,1400,400,0);
+  MotionEvent m=MotionEvent.obtain(t,t+16,MotionEvent.ACTION_MOVE,1100,400,0);
+  pager.dispatchTouchEvent(d);pager.dispatchTouchEvent(m);
+  d.recycle();m.recycle();
+  assertEquals("进场拖动过程中音乐主卡必须可见不空白",View.VISIBLE,((View)field(desktop(),"media")).getVisibility());
+  assertEquals("进场拖动过程中胎压条必须可见不顶跳",View.VISIBLE,((View)field(desktop(),"tyres")).getVisibility());
+  assertEquals("进场拖动过程中分割柄必须可见",View.VISIBLE,((View)field(desktop(),"divider")).getVisibility());
+  // 取消拖动回弹回第 1 页：胎压条应置 INVISIBLE 占位而非 GONE
+  MotionEvent c=MotionEvent.obtain(t,t+32,MotionEvent.ACTION_CANCEL,1100,400,0);
+  pager.dispatchTouchEvent(c);c.recycle();
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+  assertEquals(0,pager.currentPage());
+  assertEquals("回第 1 页后启用中的胎压条保持 INVISIBLE 占位防下次翻页 72dp 顶跳",View.INVISIBLE,((View)field(desktop(),"tyres")).getVisibility());
+ }
+
+ @Test @Config(qualifiers="w960dp-h540dp-xhdpi") public void midAnimationTouchAndSamePageSmoothScrollDoNotJump() throws Exception {
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  View content=activity.findViewById(android.R.id.content);
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  content.layout(0,0,1920,1080);
+  DesktopPager pager=(DesktopPager)field(desktop(),"pager");
+  pager.smoothScrollToPage(1,-1);
+  assertTrue(pager.isTransitioning());
+  // 动画进行中再次按下应立即落定目标页（page 1），不丢失新触摸也不闪跳
+  MotionEvent down=MotionEvent.obtain(10,10,MotionEvent.ACTION_DOWN,500,500,0);
+  MotionEvent up=MotionEvent.obtain(10,20,MotionEvent.ACTION_UP,500,500,0);
+  pager.dispatchTouchEvent(down);pager.dispatchTouchEvent(up);
+  down.recycle();up.recycle();
+  assertEquals("动画途中按下应立即落定至目标页",1,pager.currentPage());
+  assertFalse(pager.isTransitioning());
+  // 正在拖页时对 currentPage 调 smoothScrollToPage 应平滑回弹归零而非跨屏跳变
+  long t=SystemClock.uptimeMillis();
+  View mapBar=(View)field(desktop(),"mapBar");
+  android.graphics.Rect barRect=new android.graphics.Rect();mapBar.getDrawingRect(barRect);pager.offsetDescendantRectToMyCoords(mapBar,barRect);
+  MotionEvent d=MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,1200,barRect.centerY(),0);
+  MotionEvent m=MotionEvent.obtain(t,t+16,MotionEvent.ACTION_MOVE,900,barRect.centerY(),0);
+  pager.dispatchTouchEvent(d);pager.dispatchTouchEvent(m);
+  d.recycle();m.recycle();
+  pager.smoothScrollToPage(1,-1);
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500));
+  assertEquals("同页 smoothScrollToPage 应回弹至当前页",1,pager.currentPage());
+  assertEquals(0f,pager.page1.getTranslationX(),0.001f);
+ }
+
+ @Test public void settingsDialogShowsLiveStatusSummariesAndWideIndicatorTarget() throws Exception {
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
+  View indicatorTouch=findDesc(activity.findViewById(android.R.id.content),"页面切换指示器");
+  assertNotNull(indicatorTouch);
+  float d=activity.getResources().getDisplayMetrics().density;
+  assertTrue("页码指示器热区宽至少 96dp",indicatorTouch.getLayoutParams().width>=Math.round(96*d));
+  assertTrue("页码指示器热区高至少 36dp",indicatorTouch.getLayoutParams().height>=Math.round(36*d));
+  findDesc(activity.findViewById(android.R.id.content),"设置").performClick();
+  AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+  assertNotNull(dialog);
+  ListView list=dialog.getListView();
+  assertEquals("地图与应用比例 · 72:28",list.getAdapter().getItem(0).toString());
+  assertEquals("左右交换布局 · 左图右卡",list.getAdapter().getItem(1).toString());
+  assertEquals("重试地图画面",list.getAdapter().getItem(3).toString());
+ }
+
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void statusBubbleTapDirectlyRetriesAppHost() throws Exception {
+  AppHost host=densityHost(false);
+  try{
+   o.na.result=null;host.select(Policy.CLONE);finishLaunchWorker(host);
+   assertFalse(host.isStarted());
+   o.na.result="Status: ok";
+   View msg=(View)field(host,"message");
+   msg.performClick();finishLaunchWorker(host);
+   assertTrue("点击中央异常气泡应直接重试并恢复画面",host.isStarted());
+  }finally{releaseDensityHost(host);}
+ }
+
+ @Test public void themeDirtyCheckSkipsRedundantRecolorOnSameThemeResume() throws Exception {
+  android.content.res.Configuration config=new android.content.res.Configuration(activity.getResources().getConfiguration());
+  config.uiMode=android.content.res.Configuration.UI_MODE_NIGHT_NO;
+  activity.getResources().updateConfiguration(config,activity.getResources().getDisplayMetrics());
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
+  View bar=(View)field(desktop(),"mapBar");
+  android.graphics.drawable.Drawable firstBg=bar.getBackground();
+  ModernDesktop.resumed(activity);
+  assertSame("明暗未变时 onResume 不应整树重建 Drawable",firstBg,bar.getBackground());
+  config.uiMode=android.content.res.Configuration.UI_MODE_NIGHT_YES;
+  activity.getResources().updateConfiguration(config,activity.getResources().getDisplayMetrics());
+  ModernDesktop.resumed(activity);
+  assertNotSame("切换到夜间模式后应重新着色",firstBg,bar.getBackground());
+ }
+
+ @Test public void mediaProgressTapSeeksPlaybackPosition() throws Exception {
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder().putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"进度测试").putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,100000).build());
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder().setState(3,10000,1).setActions(android.media.session.PlaybackState.ACTION_SEEK_TO|android.media.session.PlaybackState.ACTION_PAUSE).build());
+  MediaCard card=musicCard();
+  View progressArea=(View)field(card,"progressArea");
+  progressArea.layout(0,0,200,40);
+  MotionEvent down=MotionEvent.obtain(1,1,MotionEvent.ACTION_DOWN,100,20,0);
+  MotionEvent up=MotionEvent.obtain(1,2,MotionEvent.ACTION_UP,100,20,0);
+  progressArea.dispatchTouchEvent(down);progressArea.dispatchTouchEvent(up);
+  down.recycle();up.recycle();
+  assertEquals(50000L,Shadows.shadowOf(c.getTransportControls()).getSeekToPositionMs());
+ }
+
+ @Test public void qqUpdateLyricBroadcastProvidesLyricsWhenSessionLacksLyricAndClearsOnTrackChange() throws Exception {
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"329")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"サザンカ (山茶花)")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"サザンカ")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,270000).build());
+  MediaCard card=musicCard();
+  assertEquals("暂无同步歌词",((TextView)field(card,"lyric")).getText().toString());
+  String payload="{\"module\":\"play\",\"command\":{\"method\":\"update_lyric\",\"data\":{\"code\":0,\"key_title\":\"サザンカ (山茶花)\",\"key_album\":\"サザンカ\",\"curr_time\":1500,\"total_time\":270653,\"lyric\":\"[00:00.00]第一句\\n[00:01.00]第二句\\n[00:05.00]第三句\"}}}";
+  Intent bc=new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD").putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA",payload);
+  BroadcastReceiver receiver=(BroadcastReceiver)field(card,"progressReceiver");
+  receiver.onReceive(activity,bc);
+  assertEquals("第二句",((TextView)field(card,"lyric")).getText().toString());
+  // 后续若收到不含 LYRIC 的元数据刷新（如封面更新），不得覆盖有效广播歌词。
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"329")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"サザンカ (山茶花)")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"サザンカ")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,270000).build());
+  mediaCall(card,"render");
+  assertEquals("第二句",((TextView)field(card,"lyric")).getText().toString());
+  // 切歌后广播歌词立即清空，防止串词。
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"337")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"宇宙の季節")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,262000).build());
+  mediaCall(card,"render");
+  assertEquals("暂无同步歌词",((TextView)field(card,"lyric")).getText().toString());
+ }
+
+ static class FakeWallpaperAdapter {
+  final java.util.List<String> \u0371;
+  FakeWallpaperAdapter(java.util.List<String> items){this.\u0371=items;}
+ }
+ static class FakeSelectPager extends FrameLayout {
+  final FakeWallpaperAdapter adapter;
+  int currentItem=0;
+  boolean \u038e=true;
+  FakeSelectPager(Context c,java.util.List<String> items){super(c);this.adapter=new FakeWallpaperAdapter(items);}
+  public Object getAdapter(){return adapter;}
+  public int getCurrentItem(){return currentItem;}
+  public void setUserInputEnabled(boolean v){\u038e=v;}
+  public void \u0370(int index,boolean smooth){currentItem=index;}
+ }
+
+ @Test public void modernDesktopResumeSelectsOfficialWallpaperFromMergedList() throws Exception {
+  lifecycle.pause().stop().destroy();
+  lifecycle=(ActivityController)Robolectric.buildActivity(OriginalHostActivity.class).setup();
+  activity=lifecycle.get();
+  activity.getSharedPreferences("mode2_prefs",0).edit().clear().putString("desktop_mode","modern").commit();
+  java.util.List<String> list=new java.util.ArrayList<>(java.util.Arrays.asList("file:/sdcard/launcher/wallpapers/01-MyGO-City-Night.png","wallpaper/mode2-05-anon-kuromi.jpg","wallpaper/mode2-06-anon-dreamfes.jpg"));
+  FrameLayout original=new FrameLayout(activity);activity.setContentView(original);
+  FakeSelectPager wp=new FakeSelectPager(activity,list);wp.setId(101);
+  original.addView(wp,new FrameLayout.LayoutParams(-1,-1));
+  ModernDesktop.attach(activity);
+  ModernDesktop.wallpaperReady(activity);
+  ModernDesktop.resumed(activity);
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(300,java.util.concurrent.TimeUnit.MILLISECONDS);
+  String chosen=list.get(Math.floorMod(wp.currentItem,list.size()));
+  assertTrue("第二桌面冷启动恢复后必须优先切到内置精选新壁纸，实际="+chosen,Wallpaper.isPreferredOfficial(chosen));
+  assertTrue("成功命中内置精选壁纸后应持久化 seeded_v2 标记",activity.getSharedPreferences("mode2_prefs",0).getBoolean("official_wp_seeded_v2",false));
+ }
+
+ @Test public void fiveLineLyricsTrackFullContextAndLowFrequencyPoll() throws Exception {
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"五行歌词测试")
+   .putString("android.media.metadata.LYRIC","[00:00.000]第一句\n[00:01.000]第二句\n[00:02.000]第三句\n[00:03.000]第四句\n[00:04.000]第五句")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,10000).build());
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder().setState(2,2500,0).build());
+  MediaCard card=musicCard();
+  assertEquals("第一句",((TextView)field(card,"lyricFarPrevious")).getText().toString());
+  assertEquals("第二句",((TextView)field(card,"lyricPrevious")).getText().toString());
+  assertEquals("第三句",((TextView)field(card,"lyric")).getText().toString());
+  assertEquals("第四句",((TextView)field(card,"lyricNext")).getText().toString());
+  assertEquals("第五句",((TextView)field(card,"lyricFarNext")).getText().toString());
+ }
+
+ /** 验证 QQ 音乐 5 键辅助按钮按卡片宽高/音源动态显隐，且播放模式支持冷启持久化恢复、幂等循环切换与回推纠偏。 */
+ @Test public void qqAuxButtonsAdaptToCardSizeAndPersistPlayModeCycle() throws Exception {
+  activity.getSharedPreferences("mode2_prefs",0).edit().putInt("qq_play_mode",105).commit();
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"mode-1")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"晴天")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,269000L).build());
+  MediaCard card=musicCard();
+  ModernDesktop ui=desktop();
+  // 窄卡（232dp < 300dp 内宽）与矮卡（140dp < 150dp）自动隐藏辅助键，退回 3 键对称。
+  card.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(232),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(ui.dp(200),View.MeasureSpec.EXACTLY));
+  assertNull(findDesc(card,"播放模式：随机播放"));
+  assertNull(findDesc(card,"收藏"));
+  card.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(340),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(ui.dp(140),View.MeasureSpec.EXACTLY));
+  assertNull(findDesc(card,"播放模式：随机播放"));
+
+  // 宽大卡（340dp 宽 -> 内宽 320dp >= 300dp，且高 200dp >= 150dp）显示 5 键，并从 SP 恢复随机模式。
+  card.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(340),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(ui.dp(200),View.MeasureSpec.EXACTLY));
+  View modeBtn=findDesc(card,"播放模式：随机播放");
+  assertNotNull(modeBtn);
+  assertNotNull(findDesc(card,"收藏"));
+
+  // 点击按 105(随机) -> 103(列表) -> 101(单曲) -> 105(随机) 幂等发送 qqmusiccar:// URI 广播。
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  modeBtn.performClick();
+  assertNotNull(findDesc(card,"播放模式：列表循环"));
+  modeBtn.performClick();
+  assertNotNull(findDesc(card,"播放模式：单曲循环"));
+  java.util.List<Intent> sent=Shadows.shadowOf(activity).getBroadcastIntents();
+  assertEquals("qqmusiccar://?action=20&m0=103",sent.get(0).getDataString());
+  assertEquals("qqmusiccar://?action=20&m0=101",sent.get(1).getDataString());
+  assertEquals("com.tencent.qqmusiccar.app.reciver.BroadcastReceiverCenterForThird",sent.get(0).getComponent().getClassName());
+
+  // 收到电台/播客回推 update_play_mode（如 103）立即纠偏图标并同步持久化。
+  BroadcastReceiver rx=(BroadcastReceiver)field(card,"progressReceiver");
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_play_mode\",\"data\":{\"play_mode\":103}}}"));
+  assertNotNull(findDesc(card,"播放模式：列表循环"));
+  assertEquals(103,activity.getSharedPreferences("mode2_prefs",0).getInt("qq_play_mode",0));
+ }
+
+ /** 验证 QQ 音乐收藏红心在实车 1920x1080(240dpi) 侧栏下默认可见、广播回显、URI 切换、pending 串行防乱序与 1.5s 无回包自动回滚。 */
+ @Test @Config(qualifiers="w1280dp-h720dp-hdpi") public void qqFavoriteToggleDebouncesOptimisticallyUpdatesAndRollsBackWithoutAck() throws Exception {
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"fav-1")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"夜曲")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"十一月的萧邦")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,226000L).build());
+  MediaCard card=musicCard();
+  View content=activity.findViewById(android.R.id.content);
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  content.layout(0,0,1920,1080);
+
+  // update_state 携带 key_is_fav=1 即刻点亮红心。
+  BroadcastReceiver rx=(BroadcastReceiver)field(card,"progressReceiver");
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_state\",\"data\":{\"key_title\":\"夜曲\",\"key_album\":\"十一月的萧邦\",\"curr_time\":5000,\"total_time\":226000,\"state\":2,\"key_is_fav\":1}}}"));
+  View favBtn=findDesc(card,"取消收藏");
+  assertNotNull(favBtn);
+
+  // 点击红心乐观更新 + pending 期间（含 500ms 内及 700ms 后未回包前）串行拦截重复点击 + 1500ms 无回包自动回滚回已收藏态。
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  favBtn.performClick();
+  assertNotNull(findDesc(card,"收藏"));
+  favBtn.performClick();
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(700));
+  favBtn.performClick();
+  java.util.List<Intent> sent=Shadows.shadowOf(activity).getBroadcastIntents();
+  assertEquals("pending 未确认前必须串行拦截重复 Toggle 防乱序翻转",1,sent.size());
+  assertEquals("qqmusiccar://?action=20&m0=5",sent.get(0).getDataString());
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(900));
+  assertNotNull("无 update_fav 回包时必须自动回滚防假态",findDesc(card,"取消收藏"));
+
+  // 再次点击并在超时前收到 update_fav(key_is_fav=0)，确认落定且超时后不再回滚。
+  favBtn.performClick();
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_fav\",\"data\":{\"key_title\":\"夜曲\",\"key_album\":\"十一月的萧邦\",\"key_is_fav\":0}}}"));
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1600));
+  assertNotNull(findDesc(card,"收藏"));
+ }
+
+ /** 验证冷启至多 1 次 action=100、30s 定时巡检零盲发、歌词区点击走安全主屏拉起防 BAL 拦截，以及进程退出 isForeground=0 即时复位。 */
+ @Test @Config(qualifiers="w1280dp-h720dp-hdpi") public void qqAntiOverloadDedupsStartupSkipsPeriodicPollOpensAppSafelyAndClearsOnExit() throws Exception {
+  PackageInfo pkg=new PackageInfo();pkg.packageName="com.tencent.qqmusiccar";pkg.applicationInfo=new ApplicationInfo();pkg.applicationInfo.packageName=pkg.packageName;
+  Shadows.shadowOf(activity.getPackageManager()).installPackage(pkg);
+  Intent launch=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg.packageName);
+  ResolveInfo ri=new ResolveInfo();ri.activityInfo=new ActivityInfo();ri.activityInfo.packageName=pkg.packageName;ri.activityInfo.name=pkg.packageName+".app.activity.AppStarterActivity";ri.activityInfo.applicationInfo=pkg.applicationInfo;
+  Shadows.shadowOf(activity.getPackageManager()).addResolveInfoForIntent(launch,ri);
+
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"anti-1")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"七里香")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"七里香")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,299000L).build());
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  MediaCard card=musicCard();
+  int startupHandshakes=0;
+  for(Intent bi:Shadows.shadowOf(activity).getBroadcastIntents()){
+   if(bi.getIntExtra("action",-1)==100)startupHandshakes++;
+  }
+  assertEquals("冷启绑定全链路至多发送 1 次 action=100 握手",1,startupHandshakes);
+
+  View content=activity.findViewById(android.R.id.content);
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  content.layout(0,0,1920,1080);
+  BroadcastReceiver rx=(BroadcastReceiver)field(card,"progressReceiver");
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_state\",\"data\":{\"key_title\":\"七里香\",\"key_album\":\"七里香\",\"curr_time\":8000,\"total_time\":299000,\"state\":2,\"key_is_fav\":1}}}"));
+  assertNotNull(findDesc(card,"取消收藏"));
+
+  // 已激活广播期间推进 35s 定时 poll 不得盲发 action=100 刺激 QQ 刷盘。
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(35));
+  for(Intent bi:Shadows.shadowOf(activity).getBroadcastIntents()){
+   assertNotEquals("激活态 30s 巡检禁止盲发 action=100",100,bi.getIntExtra("action",-1));
+  }
+
+  // 点击歌词区统一走安全主屏拉起（MapBridge.open -> openOnMainScreen），不裸发受 Android 10 BAL 拦截的 action=102 广播。
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  ((View)field(card,"lyricArea")).performClick();
+  ((java.util.concurrent.ExecutorService)field(field(desktop(),"externalLaunch"),"worker")).submit(()->{}).get(3,java.util.concurrent.TimeUnit.SECONDS);
+  Shadows.shadowOf(Looper.getMainLooper()).idle();
+  for(Intent bi:Shadows.shadowOf(activity).getBroadcastIntents()){
+   assertNotEquals("禁止裸发受 BAL 拦截的 action=102 广播",102,bi.getIntExtra("action",-1));
+  }
+  Intent started=Shadows.shadowOf(activity).getNextStartedActivity();
+  assertNotNull("点击歌词区应通过主屏安全拉起 QQ 音乐",started);
+  assertEquals("com.tencent.qqmusiccar",started.getComponent()!=null?started.getComponent().getPackageName():started.getPackage());
+
+  // 收到 app/update_app_foreground(isForeground=0) 进程退出广播时，立即复位收藏态与广播激活标记。
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"app\",\"command\":{\"method\":\"update_app_foreground\",\"data\":{\"isForeground\":0}}}"));
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  assertNotNull(findDesc(card,"收藏"));
+ }
+
+ /** 验证后台暂停/拖动恢复时不让旧 qqState 倒挂覆盖 MediaController，同时保留同曲歌词缓存与跨 IPC 封面指纹复用。 */
+ @Test public void qqResumeInvalidatesStaleRealtimeStateWhileKeepingLyricsAndCoverFingerprint() throws Exception {
+  android.graphics.Bitmap bmp1=android.graphics.Bitmap.createBitmap(4,4,android.graphics.Bitmap.Config.ARGB_8888);
+  bmp1.eraseColor(0xff2266aa);
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"resume-1")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"轨迹")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"寻找周杰伦")
+   .putBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART,bmp1)
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,30000L).build());
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder().setState(3,8000,1f,SystemClock.elapsedRealtime()).build());
+  MediaCard card=musicCard();
+  ImageView art=(ImageView)field(card,"art");
+  android.graphics.drawable.Drawable firstDrawable=art.getDrawable();
+  assertNotNull(firstDrawable);
+
+  // 收到广播歌词与播放中进度（8000ms -> 第三句，state=2 播放中）。
+  BroadcastReceiver rx=(BroadcastReceiver)field(card,"progressReceiver");
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_lyric\",\"data\":{\"code\":0,\"key_title\":\"轨迹\",\"key_album\":\"寻找周杰伦\",\"curr_time\":8000,\"total_time\":30000,\"lyric\":\"[00:00.00]第一句\\n[00:02.00]第二句\\n[00:07.00]第三句\"}}}"));
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_state\",\"data\":{\"key_title\":\"轨迹\",\"key_album\":\"寻找周杰伦\",\"curr_time\":8000,\"total_time\":30000,\"state\":2}}}"));
+  assertEquals("第三句",((TextView)field(card,"lyric")).getText().toString());
+  assertEquals("暂停",((TextView)field(card,"play")).getContentDescription().toString());
+
+  // 模拟跨 IPC 反序列化出全新 Bitmap 实例但像素内容一致 -> 不重建 RoundedCover Drawable。
+  android.graphics.Bitmap bmp2=bmp1.copy(android.graphics.Bitmap.Config.ARGB_8888,false);
+  assertNotSame(bmp1,bmp2);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"resume-1")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"轨迹")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"寻找周杰伦")
+   .putBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART,bmp2)
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,30000L).build());
+  mediaCall(card,"renderIfChanged");
+  assertSame("相同封面像素特征跨 IPC 新实例不应重建 RoundedCover",firstDrawable,art.getDrawable());
+
+  // 退后台 stop() 期间用户在 QQ 暂停并拖回 2500ms：60s 内 start() 恢复必须显示已暂停("播放")与第二句歌词（零闪屏且不倒挂）。
+  card.stop();
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder().setState(2,2500,0f,SystemClock.elapsedRealtime()).build());
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  card.start();
+  assertEquals("后台暂停恢复不得被旧 qqState=2 倒挂覆盖","播放",((TextView)field(card,"play")).getContentDescription().toString());
+  assertEquals("短切恢复应复用同曲广播歌词定位到新进度","第二句",((TextView)field(card,"lyric")).getText().toString());
+  int resumeHandshakes=0;
+  for(Intent bi:Shadows.shadowOf(activity).getBroadcastIntents()){
+   if(bi.getIntExtra("action",-1)==100)resumeHandshakes++;
+  }
+  assertEquals("恢复重绑至多单次同步握手",1,resumeHandshakes);
  }
 
 }
