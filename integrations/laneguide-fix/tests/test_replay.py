@@ -346,7 +346,7 @@ class EndToEndMockReplayTest(unittest.TestCase):
             for cmd in recorded:
                 self.assertEqual(['adb', '-s', 'emulator-5580'], cmd[:3])
 
-            # 必须先清本轮日志、强停并冷启应用、带单引号保护的 route URI 算路与日期参数
+            # 按时间和新 PID 隔离日志、强停并冷启应用、带单引号保护的 route URI 算路与日期参数
             self.assertIn(['adb', '-s', 'emulator-5580', 'shell', 'am', 'force-stop', replay.PACKAGE], recorded)
             self.assertNotIn(['adb', '-s', 'emulator-5580', 'logcat', '-c'], recorded)
             self.assertIn(
@@ -360,7 +360,7 @@ class EndToEndMockReplayTest(unittest.TestCase):
 
             # logcat 抓取必须严格按 --pid=3064 过滤
             logcat_dump_cmds = [c for c in recorded if c[3] == 'logcat' and '-d' in c]
-            self.assertEqual(1, len(logcat_dump_cmds))
+            self.assertEqual(2, len(logcat_dump_cmds))
             self.assertIn('--pid=3064', logcat_dump_cmds[0])
 
             # 截图：plan、start、001、009、017（每 8s）、end
@@ -415,6 +415,33 @@ class EndToEndMockReplayTest(unittest.TestCase):
             # 依然生成脱敏信号和汇总
             self.assertTrue((out_dir / 'signals.txt').is_file())
             self.assertTrue((out_dir / 'summary.json').is_file())
+
+    def test_rolling_log_keeps_startup_without_double_counting(self):
+        recorded = []
+        fake = self._make_fake_runner(recorded)
+        early = '12-16 23:03:02.555  3064  3064 I PortableLane: authState real=2 token=PRIVATE\n'
+        retry = '12-16 23:03:02.559  3064  3064 I PortableLaneRecovery: lane online event dispatched; attempt=1\n'
+        overlap = '12-16 23:03:21.111  3064  3064 I Navi: onHideNaviLaneInfo\n'
+        late = '12-16 23:04:00.520  3064  3064 I RoadLaneView: shown lanes=4 recommended=3\n'
+        logs = iter([early + retry + overlap * 2, overlap * 2 + late, late])
+
+        def runner(argv):
+            if argv[3] == 'logcat':
+                self.assertIn('--pid=3064', argv)
+                return next(logs).encode()
+            return fake(argv)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'rolling'
+            result = replay.run_replay(
+                serial='emulator-5580', route_name='g4', out_dir=out,
+                seconds=49, runner=runner, sleep_fn=lambda _s: None)
+            saved = (out / 'signals.txt').read_text()
+        self.assertIn('authState real=2', saved)
+        self.assertNotIn('PRIVATE', saved)
+        self.assertEqual(1, result['signals']['compat_network_retry_events'])
+        self.assertEqual(2, result['signals']['standard_lane_guidance']['on_hide_navi_lane_info_count'])
+        self.assertEqual(1, result['signals']['recommended_lane_overlay']['shown_count'])
 
     def test_reference_contains_only_unshifted_geometry_and_expiry(self):
         recorded = []

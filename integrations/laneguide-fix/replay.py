@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from collections import Counter
 import argparse
 import contextlib
 import dataclasses
@@ -294,6 +295,12 @@ def extract_whitelisted_signals(
                 events.append(SignalEvent(timestamp=timestamp, tid=tid, text='RoadLaneView: hidden'))
             continue
 
+        if clean_tag == 'PortableLaneRecovery':
+            retry = re.search(r'\blane online event dispatched; attempt=\d+\b', message)
+            if retry:
+                events.append(SignalEvent(timestamp, tid, retry[0]))
+            continue
+
         auth = LANE_AUTH_RE.search(message)
         if auth and clean_tag == 'LaneAosManager':
             events.append(SignalEvent(timestamp, tid, f'LaneAosManager: {auth[0]}'))
@@ -393,6 +400,9 @@ def summarize_signals(events: list[SignalEvent]) -> dict:
     return {
         'total_whitelisted_events': len(events),
         'emulated_lanes': emulated_lanes,
+        'compat_network_retry_events': sum(
+            event.text.startswith('lane online event dispatched;') for event in events
+        ),
         'native_lane_level': {
             'active': native_active,
             'refine_diagnosis_count': refine_diagnosis,
@@ -584,6 +594,29 @@ def run_replay(
 
         pid = _resolve_pid(serial, runner)
 
+        # The Android log buffer can wrap before the end of even a two-minute
+        # drive. Keep only parsed signals. Use occurrence counts to retain two
+        # genuine callbacks with identical millisecond, thread and text.
+        events: list[SignalEvent] = []
+        seen: Counter[SignalEvent] = Counter()
+
+        def collect_signals() -> None:
+            try:
+                raw = runner(adb_argv(serial, 'logcat', f'--pid={pid}', '-d', '-v', 'threadtime'))
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise RuntimeError('无法读取本次进程日志，不能判定结果') from exc
+            batch = extract_whitelisted_signals(raw.decode('utf-8', errors='replace'), since_ts)
+            counts: Counter[SignalEvent] = Counter()
+            for event in batch:
+                counts[event] += 1
+                if counts[event] > seen[event]:
+                    events.append(event)
+            for event, count in counts.items():
+                seen[event] = max(seen[event], count)
+            events.sort(key=lambda event: event.timestamp)
+            (folder / 'signals.txt').write_text(format_signals_text(events), encoding='utf-8')
+
+        collect_signals()
         # 3. 定时轨迹驱动 + 每 8s 截图 + finally 强制归零停稳与脱敏信号落盘
         t0 = monotonic_fn()
         result: dict = {}
@@ -592,6 +625,8 @@ def run_replay(
                 point = position(idx)
                 last_point = point
                 send_fix(point, run_speed)
+                if idx and idx % 45 == 0:
+                    collect_signals()
                 if idx >= 1 and (idx - 1) % shot_interval == 0:
                     shots.append(capture_shot(f'{idx:03d}'))
                     # The first fix can still have zero bearing until the RMC
@@ -614,14 +649,7 @@ def run_replay(
                 except Exception:
                     pass
                 if pid is not None:
-                    try:
-                        raw_logcat = runner(
-                            adb_argv(serial, 'logcat', f'--pid={pid}', '-d', '-v', 'threadtime')
-                        ).decode('utf-8', errors='replace')
-                        events = extract_whitelisted_signals(raw_logcat, since_timestamp=since_ts)
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        raise RuntimeError('无法读取本次进程日志，不能判定结果') from exc
-                    (folder / 'signals.txt').write_text(format_signals_text(events), encoding='utf-8')
+                    collect_signals()
                     result = {
                         'serial': serial,
                         'route': route.key,
