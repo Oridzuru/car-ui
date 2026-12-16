@@ -527,6 +527,16 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
 
     iput v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->num:I
 
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v5
+
+    invoke-static {v5, v6}, Ljava/math/BigInteger;->valueOf(J)Ljava/math/BigInteger;
+
+    move-result-object v1
+
+    iput-object v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->tickTime:Ljava/math/BigInteger;
+
     return-void
 .end method
 
@@ -563,8 +573,85 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         self.assertIn('const/16 v1, 0x1e', patched)
         self.assertNotIn('const/16 v1, 0x18', patched)
         self.assertIn('Landroid/location/Location;->getTime()J', patched)
+        self.assertIn('Landroid/location/Location;->getElapsedRealtimeNanos()J', patched)
+        self.assertIn('const-wide/32 v7, 0xf4240', patched)
         self.assertIn('LaneDefaults;->resolveUsedSatellites(Landroid/location/Location;)I', patched)
         self.assertIn('if-nez v1, :cond_1\n\n    return-void', patched)
+
+    def test_gnss_top16_packing_no_galileo_and_reverse_send_order(self) -> None:
+        """验证 LaneDefaults.dispatchGnssStatus 移除 Galileo(type=3)、采用 (used<<24)|(cn0_x10<<8)|idx 精选 Top-16 并按 2->1->0 逆序发送。"""
+        self.assertNotIn('0x12c', LANE_DEFAULTS_SMALI)
+        self.assertIn('.method private static insertTop16(Lcom/autonavi/gbl/pos/model/LocGpgsv;II)V', LANE_DEFAULTS_SMALI)
+        self.assertIn('.method private static sendIfNonEmpty(', LANE_DEFAULTS_SMALI)
+        self.assertIn('shl-int/lit8 v8, v8, 0x18', LANE_DEFAULTS_SMALI)
+        self.assertIn('shl-int/lit8 v11, v11, 0x8', LANE_DEFAULTS_SMALI)
+
+        body = LANE_DEFAULTS_SMALI.split('.method public static dispatchGnssStatus(', 1)[1].split('.end method', 1)[0]
+        # 仅创建 3 组 LocGpgsv (0=GPS -> v1, 1=BDS -> v4, 2=GLONASS -> v5)，无第 4 组 type=3
+        self.assertEqual(3, body.count('LaneDefaults;->newGsv(I)'))
+        self.assertNotIn('new-array', body)
+        # 验证发送顺序严格为 v5 (GLONASS=2) -> v4 (BDS=1) -> v1 (GPS=0)
+        idx_glo = body.index('invoke-static {p0, v5, v0}, Lcom/autonavi/portable/LaneDefaults;->sendIfNonEmpty(')
+        idx_bds = body.index('invoke-static {p0, v4, v0}, Lcom/autonavi/portable/LaneDefaults;->sendIfNonEmpty(')
+        idx_gps = body.index('invoke-static {p0, v1, v0}, Lcom/autonavi/portable/LaneDefaults;->sendIfNonEmpty(')
+        self.assertLess(idx_glo, idx_bds)
+        self.assertLess(idx_bds, idx_gps)
+
+    def test_verify_signing_certificate_comparison_and_notice(self) -> None:
+        """验证 verify.py -O 模式拒绝门禁、严格单签名者整行指纹解析（含超长/多签名者/DN 伪装负例）与升级提示分叉。"""
+        from verify import (
+            build_signing_cert_comparison,
+            ensure_assertions_enabled,
+            extract_apk_cert_sha256,
+            parse_apksigner_cert_sha256,
+        )
+
+        ensure_assertions_enabled(True)
+        with self.assertRaises(RuntimeError):
+            ensure_assertions_enabled(False)
+
+        sample_out = (
+            'Signer #1 certificate DN: CN=AutoMapMod, O=User, C=CN\n'
+            'Signer #1 certificate SHA-256 digest: CAC94205A1B3212EDBAA79B50BC85EEBD586282147F2F0BFE43B1F60AF2078FB\n'
+        )
+        fp = parse_apksigner_cert_sha256(sample_out)
+        self.assertEqual('cac94205a1b3212edbaa79b50bc85eebd586282147f2f0bfe43b1f60af2078fb', fp)
+        with self.assertRaises(RuntimeError):
+            parse_apksigner_cert_sha256('Verifier output without digest')
+        # 负例 1：65 位超长十六进制指纹必须拒绝而非截断前 64 位
+        with self.assertRaises(RuntimeError):
+            parse_apksigner_cert_sha256(
+                'Signer #1 certificate SHA-256 digest: ' + ('a' * 65) + '\n'
+            )
+        # 负例 2：多签名者（存在 Signer #2）必须拒绝
+        with self.assertRaises(RuntimeError):
+            parse_apksigner_cert_sha256(
+                sample_out + 'Signer #2 certificate SHA-256 digest: ' + ('b' * 64) + '\n'
+            )
+        with self.assertRaises(RuntimeError):
+            parse_apksigner_cert_sha256(
+                sample_out + 'Signer #2 certificate DN: CN=ExtraSigner\n'
+            )
+        # 负例 3：DN 字段内伪装嵌入 digest 文本不得被误提取
+        with self.assertRaises(RuntimeError):
+            parse_apksigner_cert_sha256(
+                'Signer #1 certificate DN: CN=Signer #1 certificate SHA-256 digest: ' + ('c' * 64) + '\n'
+            )
+
+        same = build_signing_cert_comparison(fp, fp.upper())
+        self.assertTrue(same['signing_cert_matched'])
+        self.assertIn('一致', same['install_upgrade_notice'])
+
+        diff_fp = 'a' * 64
+        diff = build_signing_cert_comparison(fp, diff_fp)
+        self.assertFalse(diff['signing_cert_matched'])
+        self.assertIn('卸载', diff['install_upgrade_notice'])
+
+        input_apk = PROJECT / INPUT_REL
+        if input_apk.is_file():
+            tmp_root = Path(os.environ.get('LANEGUIDE_TEST_TMP', '/tmp/nav-carbon/laneguide-fix-unittest')).resolve()
+            real_fp = extract_apk_cert_sha256(input_apk, tmp_root / 'cert-check' / 'orig-sig.txt')
+            self.assertEqual(64, len(real_fp))
 
     def test_real_apk_anchors_and_dex_reassembly(self) -> None:
         input_apk = PROJECT / INPUT_REL
@@ -674,6 +761,11 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         ld = (decoded_root / 'smali_classes16/com/autonavi/portable/LaneDefaults.smali').read_text(encoding='utf-8')
         self.assertIn('authState real=', ld)
         self.assertIn('const/16 v1, 0x18', ld)
+        self.assertNotIn('0x12c', ld)
+        self.assertIn('.method private static insertTop16(', ld)
+        self.assertIn('.method private static sendIfNonEmpty(', ld)
+        fin_body = ld.split('.method private static finalizeGsv(', 1)[1].split('.end method', 1)[0]
+        self.assertIn('if-gez v3, :cond_0\n\n    const/4 v3, 0x0', fin_body)
         self.assertNotIn('realVerified', ld)
         self.assertNotIn('cloud lane data still unverified', ld)
         self.assertNotIn('laneNaviEnable', ld)
@@ -684,8 +776,28 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         self.assertIn('const/16 v1, 0x1e', h70)
         self.assertNotIn('const/16 v1, 0x18', h70)
         self.assertIn('Landroid/location/Location;->getTime()J', h70)
+        self.assertIn('Landroid/location/Location;->getElapsedRealtimeNanos()J', h70)
+        self.assertIn('const-wide/32 v7, 0xf4240', h70)
         self.assertIn('resolveUsedSatellites', h70)
         self.assertIn('if-nez v1, :cond_1\n\n    return-void', h70)
+
+        hub = (decoded_root / 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali').read_text(encoding='utf-8')
+        hub_init = hub.split('.method private onInit(Landroid/content/Context;)V', 1)[1].split('.end method', 1)[0]
+        self.assertLess(hub_init.index('Cannot initialize BydAutoHub without a Context'), hub_init.index('isTargetProject'))
+        self.assertIn('invoke-virtual {p1, v4}, Ljava/util/concurrent/atomic/AtomicBoolean;->set(Z)V', hub_init)
+        self.assertIn('.catchall', hub_init)
+
+        speed = (decoded_root / 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali').read_text(encoding='utf-8')
+        self.assertIn('.field private lastCanDeviceMs:J', speed)
+        self.assertIn('.field private lastCanRealMs:J', speed)
+        self.assertIn('.field private speedListenerBound:Z', speed)
+        self.assertIn('.field private statListenerBound:Z', speed)
+        self.assertIn('.field private powerListenerBound:Z', speed)
+        self.assertIn('.method private static isFreshCanSpeed(DJJ)Z', speed)
+        self.assertIn('.method private readCanSpeed(Z)D', speed)
+        self.assertIn('const-wide/16 p2, 0xbb8', speed)
+        self.assertIn('PortableSpeed;->kmh()D', speed)
+        self.assertEqual(2, speed.count('invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D') - 1)
 
         sensor = (decoded_root / 'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali').read_text(encoding='utf-8')
         self.assertIn('.method public setTempToGaoDe()Z\n    .locals 1\n\n    const/4 v0, 0x0\n\n    return v0\n.end method', sensor)
@@ -697,12 +809,20 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         gd1 = (decoded_root / 'smali_classes9/spi/gd1.smali').read_text(encoding='utf-8')
         self.assertIn('invoke-virtual {p0, p1}, Lspi/gd1;->G(Landroid/content/res/Configuration;)V\n\n    new-instance v0, Lspi/gd1$b;', gd1)
 
-        # 核查销毁与重建路径全部重置失败计数（覆盖 destroyLaneRender / stopLane / unitLaneService / Observer.<init> / onMapViewDestory / onMapSizeChanged）
+        # 核查销毁与重建路径全部重置失败计数，且移除 p1!=2 豁免、清理 hashLaneResource、对 mLaneService 判空
         sdk_imp = (decoded_root / 'smali_classes5/com/byd/sdk_model_lane/LaneSdkServiceImp.smali').read_text(encoding='utf-8')
         self.assertIn('destroyLaneRenderService', sdk_imp)
         self.assertIn('markRenderAttached', sdk_imp)
         self.assertEqual(1, sdk_imp.count('LaneDefaults;->resetRenderState(I)V'))
         self.assertEqual(2, sdk_imp.count('LaneDefaults;->resetAllRenderStates()V'))
+        destroy_body = sdk_imp.split('.method public destroyLaneRender(I)V', 1)[1].split('.end method', 1)[0]
+        self.assertNotIn('const/4 v1, 0x2', destroy_body)
+        self.assertIn('clearHashLaneResource()V', destroy_body)
+        # 验证 4 个缓存 Map 的 remove 均前移至底层释放调用之前，且底层释放均受独立 .catchall 保护
+        first_teardown = destroy_body.index('removeDecisionControl(')
+        for map_field in ('->laneLayers:', '->laneRenderServiceHashMap:', '->hashLaneResource:', '->laneObservers:'):
+            self.assertLess(destroy_body.index(map_field), first_teardown)
+        self.assertGreaterEqual(destroy_body.count('.catchall'), 10)
 
         obs = (decoded_root / 'smali_classes5/com/byd/sdk_model_lane/observer/LaneMapViewObserver.smali').read_text(encoding='utf-8')
         self.assertIn('isRenderAttached(I)Z', obs)
@@ -710,6 +830,9 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         self.assertEqual(1, obs.count('LaneDefaults;->resetRenderRetries(I)V'))
         self.assertIn('.method public onMapViewDestory(J)V', obs)
         self.assertIn('.method public onMapSizeChanged(J)V', obs)
+        obs_destroy = obs.split('.method public onMapViewDestory(J)V', 1)[1].split('.end method', 1)[0]
+        self.assertIn('->destroyLaneRender(I)V', obs_destroy)
+        self.assertIn('.catchall', obs_destroy)
 
         loc_ctrl = (decoded_root / 'smali_classes10/com/autosdk/bussiness/location/LocationController.smali').read_text(encoding='utf-8')
         self.assertIn('invoke-virtual {p5, v0, p4}, Lcom/autonavi/gbl/pos/PosService;->signalRecordSwitch', loc_ctrl)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -36,6 +37,14 @@ from patch import (  # noqa: E402
 )
 
 VERIFY_TMP = Path(os.environ.get('LANEGUIDE_VERIFY_TMP', '/tmp/nav-carbon/laneguide-fix-verify')).resolve()
+_SIGNER_HEADER_RE = re.compile(r'^Signer #(\d+)\b')
+_CERT_SHA256_LINE_RE = re.compile(r'^Signer #(\d+) certificate SHA-256 digest:[ \t]*([0-9a-fA-F]{64})[ \t]*$')
+
+
+def ensure_assertions_enabled(debug_enabled: bool = __debug__) -> None:
+    """拒绝在 Python -O/-OO 优化模式下执行校验，防止 assert 完整性门禁被静默剥离。"""
+    if not debug_enabled:
+        raise RuntimeError('verify.py 禁止在 Python -O/-OO 优化模式下运行')
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -43,8 +52,57 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def parse_apksigner_cert_sha256(output: str) -> str:
+    """严格整行解析 apksigner --print-certs 输出：仅放行唯一签名者 Signer #1 的精确 64 位十六进制 SHA-256。"""
+    signer_ids: set[str] = set()
+    digests: list[tuple[str, str]] = []
+    for raw_line in output.splitlines():
+        line = raw_line.strip('\r')
+        hdr = _SIGNER_HEADER_RE.match(line)
+        if hdr:
+            signer_ids.add(hdr.group(1))
+        if line.startswith('Signer #') and 'certificate SHA-256 digest:' in line:
+            match = _CERT_SHA256_LINE_RE.fullmatch(line)
+            if not match:
+                raise RuntimeError(f'Malformed apksigner SHA-256 digest line: {line!r}')
+            digests.append((match.group(1), match.group(2).lower()))
+    if signer_ids != {'1'} or len(digests) != 1 or digests[0][0] != '1':
+        raise RuntimeError(
+            f'Expected exactly 1 valid Signer #1 SHA-256 digest, found signers={sorted(signer_ids)}, count={len(digests)}'
+        )
+    return digests[0][1]
+
+
+def extract_apk_cert_sha256(apk_path: Path, log_path: Path | None = None) -> str:
+    """校验 APK 签名并提取签名证书 SHA-256 指纹。"""
+    target_log = log_path or (VERIFY_TMP / f'{apk_path.stem}-signature.txt')
+    target_log.parent.mkdir(parents=True, exist_ok=True)
+    with target_log.open('w', encoding='utf-8') as f:
+        run([BT / 'apksigner', 'verify', '--verbose', '--print-certs', apk_path], stdout=f)
+    return parse_apksigner_cert_sha256(target_log.read_text(encoding='utf-8'))
+
+
+def build_signing_cert_comparison(input_cert_sha256: str, output_cert_sha256: str) -> dict:
+    """比对原车机包与精修构建产物的签名证书指纹，明确提示是否允许直接覆盖升级。"""
+    src_fp = input_cert_sha256.strip().lower()
+    dst_fp = output_cert_sha256.strip().lower()
+    matched = src_fp == dst_fp
+    notice = (
+        '签名证书一致，支持直接覆盖安装升级'
+        if matched
+        else '签名证书不同（原包与重签密钥不一致），禁止静默覆盖升级，安装前须先备份数据并卸载旧包后重装'
+    )
+    return {
+        'input_signing_cert_sha256': src_fp,
+        'output_signing_cert_sha256': dst_fp,
+        'signing_cert_matched': matched,
+        'install_upgrade_notice': notice,
+    }
+
+
 def verify(apk_arg: Path | str | None = None) -> dict:
     """对产出的精修 APK 与车机原始包执行端到端一致性与边界验证。"""
+    ensure_assertions_enabled()
     apk = Path(apk_arg).resolve() if apk_arg else (PROJECT / OUTPUT_REL).resolve()
     out_dir = apk.parent
     record_path = out_dir / 'build-record.json'
@@ -59,11 +117,11 @@ def verify(apk_arg: Path | str | None = None) -> dict:
 
     reset_tmp_dir(VERIFY_TMP)
 
-    # 1. 校验 APK 签名、4 字节页对齐与 aapt2 元数据解析
-    sig_log = VERIFY_TMP / 'signature.txt'
-    with sig_log.open('w', encoding='utf-8') as f:
-        run([BT / 'apksigner', 'verify', '--verbose', '--print-certs', apk], stdout=f)
-    assert record['signing_cert_sha256'] in sig_log.read_text(encoding='utf-8'), 'Signing certificate mismatch'
+    # 1. 校验原包与产物 APK 签名指纹、4 字节页对齐与 aapt2 元数据解析
+    orig_cert_sha256 = extract_apk_cert_sha256(original, VERIFY_TMP / 'original-signature.txt')
+    built_cert_sha256 = extract_apk_cert_sha256(apk, VERIFY_TMP / 'signature.txt')
+    assert built_cert_sha256 == record['signing_cert_sha256'].lower(), 'Signing certificate mismatch'
+    cert_comparison = build_signing_cert_comparison(orig_cert_sha256, built_cert_sha256)
 
     run([BT / 'zipalign', '-c', '-p', '4', apk])
 
@@ -156,11 +214,24 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert tuple(sorted(verified_changed)) == EXPECTED_CHANGED_SMALI
 
     # 5. 关键修复语义显式断言
+    assert 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali' in EXPECTED_CHANGED_SMALI
+    assert 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali' in EXPECTED_CHANGED_SMALI
+
     h70 = (patched_smali_root / 'smali_classes10/spi/h70.smali').read_text(encoding='utf-8')
     assert 'dispatchGnssStatus' in h70 and 'const/16 v1, 0x1e' in h70
     assert '->acceptIfFresh(Landroid/location/Location;)Z' in h70
     assert 'Landroid/location/Location;->getTime()J' in h70
+    assert 'Landroid/location/Location;->getElapsedRealtimeNanos()J' in h70 and '0xf4240' in h70
     assert 'resolveUsedSatellites' in h70 and 'const/16 v1, 0x9' not in h70
+
+    hub = (patched_smali_root / 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali').read_text(encoding='utf-8')
+    hub_init = hub.split('.method private onInit(Landroid/content/Context;)V', 1)[1].split('.end method', 1)[0]
+    assert hub_init.index('Cannot initialize BydAutoHub without a Context') < hub_init.index('isTargetProject')
+    assert '.catchall' in hub_init
+
+    speed = (patched_smali_root / 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali').read_text(encoding='utf-8')
+    assert '.method private readCanSpeed(Z)D' in speed and 'isFreshCanSpeed(DJJ)Z' in speed
+    assert '0xbb8' in speed and 'PortableSpeed;->kmh()D' in speed
 
     proxy = (patched_smali_root / 'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali').read_text(encoding='utf-8')
     for cls_desc in WHITELISTED_BYD_PROXIES:
@@ -180,8 +251,17 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert '->isActivate:Z' in lane_aos
     assert 'GsonUtils;->toJson' not in lane_aos
 
+    sdk_imp = (patched_smali_root / 'smali_classes5/com/byd/sdk_model_lane/LaneSdkServiceImp.smali').read_text(encoding='utf-8')
+    destroy_body = sdk_imp.split('.method public destroyLaneRender(I)V', 1)[1].split('.end method', 1)[0]
+    assert 'const/4 v1, 0x2' not in destroy_body and 'clearHashLaneResource()V' in destroy_body
+
+    map_obs = (patched_smali_root / 'smali_classes5/com/byd/sdk_model_lane/observer/LaneMapViewObserver.smali').read_text(encoding='utf-8')
+    obs_destroy = map_obs.split('.method public onMapViewDestory(J)V', 1)[1].split('.end method', 1)[0]
+    assert '->destroyLaneRender(I)V' in obs_destroy and '.catchall' in obs_destroy
+
     lane_defaults = (patched_smali_root / 'smali_classes16/com/autonavi/portable/LaneDefaults.smali').read_text(encoding='utf-8')
     assert 'const/16 v1, 0x18' in lane_defaults and 'laneNaviEnable' not in lane_defaults
+    assert '0x12c' not in lane_defaults and '.method private static insertTop16(' in lane_defaults
     effective = lane_defaults.split('.method public static effectiveLocalState(I)I', 1)[1].split('.end method', 1)[0]
     assert 'authState real=' in effective and 'return p0' in effective
     assert 'effectiveLocal=5' not in lane_defaults and 'shouldSkipAuthSync' not in lane_defaults
@@ -193,11 +273,13 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     result = {
         'apk_sha256': record['apk_sha256'],
         'input_sha256': INPUT_SHA256,
+        **cert_comparison,
         'signature_alignment_crc': 'PASS',
         'resources_arsc_stored': 'PASS',
         'preserved_entries_checked': preserved_checked,
         'smali_classes_audited': total_classes_checked,
         'bounded_modified_classes': len(verified_changed),
+        'expected_changed_smali': list(EXPECTED_CHANGED_SMALI),
         'road_guidance_dex_rebuilt': ROAD_DEX,
         'manifest_byd_common_permissions': list(BYD_COMMON_PERMISSIONS),
         'manifest_home_category_removed': True,

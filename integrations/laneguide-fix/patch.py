@@ -57,6 +57,8 @@ TARGET_DEX_TO_DIR = {
 EXPECTED_CHANGED_SMALI = (
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali',
     'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali',
+    'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali',
+    'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali',
     road_lane.PRESENTER,
     road_lane.NAVIGATION,
@@ -132,17 +134,17 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
 # direct methods
 .method static constructor <clinit>()V
-    .locals 3
+    .locals 2
 
     const/4 v0, -0x1
 
     sput v0, Lcom/autonavi/portable/LaneDefaults;->realAuthState:I
 
-    const-wide/16 v1, 0x0
-
     sput v0, Lcom/autonavi/portable/LaneDefaults;->lastUsedSatellites:I
 
-    sput-wide v1, Lcom/autonavi/portable/LaneDefaults;->lastGnssElapsedMs:J
+    const-wide/16 v0, 0x0
+
+    sput-wide v0, Lcom/autonavi/portable/LaneDefaults;->lastGnssElapsedMs:J
 
     new-instance v0, Ljava/util/concurrent/ConcurrentHashMap;
 
@@ -173,61 +175,6 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
     .locals 0
 
     invoke-direct {p0}, Ljava/lang/Object;-><init>()V
-
-    return-void
-.end method
-
-.method private static appendSat(Lcom/autonavi/gbl/pos/model/LocGpgsv;ILandroid/location/GnssStatus;I)V
-    .locals 2
-
-    iget v0, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
-
-    const/16 v1, 0x10
-
-    if-lt v0, v1, :cond_0
-
-    return-void
-
-    :cond_0
-    iget v0, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
-
-    iget-object v1, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->prn:[I
-
-    aput p1, v1, v0
-
-    iget-object p1, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->elevation:[I
-
-    invoke-virtual {p2, p3}, Landroid/location/GnssStatus;->getElevationDegrees(I)F
-
-    move-result v1
-
-    float-to-int v1, v1
-
-    aput v1, p1, v0
-
-    iget-object p1, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->azimuth:[I
-
-    invoke-virtual {p2, p3}, Landroid/location/GnssStatus;->getAzimuthDegrees(I)F
-
-    move-result v1
-
-    float-to-int v1, v1
-
-    aput v1, p1, v0
-
-    iget-object p1, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
-
-    invoke-virtual {p2, p3}, Landroid/location/GnssStatus;->getCn0DbHz(I)F
-
-    move-result p2
-
-    float-to-int p2, p2
-
-    aput p2, p1, v0
-
-    add-int/lit8 v0, v0, 0x1
-
-    iput v0, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
 
     return-void
 .end method
@@ -264,7 +211,7 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 .end method
 
 .method public static dispatchGnssStatus(Landroid/location/GnssStatus;)Z
-    .locals 15
+    .locals 13
 
     sget v0, Landroid/os/Build$VERSION;->SDK_INT:I
 
@@ -283,8 +230,6 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
     move-result v0
 
-    nop
-
     invoke-static {v2}, Lcom/autonavi/portable/LaneDefaults;->newGsv(I)Lcom/autonavi/gbl/pos/model/LocGpgsv;
 
     move-result-object v1
@@ -299,114 +244,154 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
     invoke-static {v5}, Lcom/autonavi/portable/LaneDefaults;->newGsv(I)Lcom/autonavi/gbl/pos/model/LocGpgsv;
 
-    move-result-object v6
+    move-result-object v5
 
-    const/4 v7, 0x3
+    const/4 v6, 0x0
 
-    invoke-static {v7}, Lcom/autonavi/portable/LaneDefaults;->newGsv(I)Lcom/autonavi/gbl/pos/model/LocGpgsv;
-
-    move-result-object v8
-
-    const/4 v9, 0x0
-
-    const/4 v10, 0x0
+    const/4 v7, 0x0
 
     :goto_0
-    if-ge v9, v0, :cond_8
+    if-ge v6, v0, :cond_9
 
-    invoke-virtual {p0, v9}, Landroid/location/GnssStatus;->usedInFix(I)Z
+    invoke-virtual {p0, v6}, Landroid/location/GnssStatus;->usedInFix(I)Z
 
-    move-result v11
+    move-result v8
 
-    if-eqz v11, :cond_1
+    if-eqz v8, :cond_1
 
-    add-int/lit8 v10, v10, 0x1
+    add-int/lit8 v7, v7, 0x1
 
     :cond_1
-    invoke-virtual {p0, v9}, Landroid/location/GnssStatus;->getSvid(I)I
+    const/16 v9, 0x100
 
-    move-result v11
+    if-lt v6, v9, :cond_2
 
-    invoke-virtual {p0, v9}, Landroid/location/GnssStatus;->getConstellationType(I)I
-
-    move-result v12
-
-    const/16 v13, 0x40
-
-    if-ne v12, v3, :cond_2
-
-    if-lt v11, v3, :cond_7
-
-    if-gt v11, v13, :cond_7
-
-    invoke-static {v1, v11, p0, v9}, Lcom/autonavi/portable/LaneDefaults;->appendSat(Lcom/autonavi/gbl/pos/model/LocGpgsv;ILandroid/location/GnssStatus;I)V
-
-    goto :goto_2
+    goto :goto_3
 
     :cond_2
-    const/4 v14, 0x5
+    invoke-virtual {p0, v6}, Landroid/location/GnssStatus;->getSvid(I)I
 
-    if-ne v12, v14, :cond_3
+    move-result v9
 
-    if-lt v11, v3, :cond_7
+    invoke-virtual {p0, v6}, Landroid/location/GnssStatus;->getConstellationType(I)I
 
-    const/16 v12, 0x3f
+    move-result v10
 
-    if-gt v11, v12, :cond_7
+    const/16 v11, 0x40
 
-    add-int/lit16 v11, v11, 0xc8
+    if-ne v10, v3, :cond_3
 
-    invoke-static {v4, v11, p0, v9}, Lcom/autonavi/portable/LaneDefaults;->appendSat(Lcom/autonavi/gbl/pos/model/LocGpgsv;ILandroid/location/GnssStatus;I)V
+    if-lt v9, v3, :cond_5
 
-    goto :goto_2
+    if-gt v9, v11, :cond_5
+
+    move v10, v9
+
+    move-object v9, v1
+
+    goto :goto_1
 
     :cond_3
-    if-ne v12, v7, :cond_5
+    const/4 v12, 0x5
 
-    if-lt v11, v3, :cond_4
+    if-ne v10, v12, :cond_4
 
-    if-gt v11, v13, :cond_4
+    if-lt v9, v3, :cond_5
 
-    add-int/lit8 v11, v11, 0x40
+    const/16 v10, 0x3f
+
+    if-gt v9, v10, :cond_5
+
+    add-int/lit16 v9, v9, 0xc8
+
+    move v10, v9
+
+    move-object v9, v4
+
+    goto :goto_1
 
     :cond_4
-    invoke-static {v6, v11, p0, v9}, Lcom/autonavi/portable/LaneDefaults;->appendSat(Lcom/autonavi/gbl/pos/model/LocGpgsv;ILandroid/location/GnssStatus;I)V
+    const/4 v12, 0x3
+
+    if-ne v10, v12, :cond_5
+
+    if-lt v9, v3, :cond_5
+
+    if-gt v9, v11, :cond_5
+
+    add-int/lit8 v9, v9, 0x40
+
+    move v10, v9
+
+    move-object v9, v5
 
     goto :goto_1
 
     :cond_5
-    const/4 v14, 0x6
+    const/4 v9, 0x0
 
-    if-ne v12, v14, :cond_6
+    const/4 v10, 0x0
 
-    if-lt v11, v3, :cond_7
+    :goto_1
+    if-eqz v9, :cond_8
 
-    if-gt v11, v13, :cond_7
+    invoke-virtual {p0, v6}, Landroid/location/GnssStatus;->getCn0DbHz(I)F
 
-    add-int/lit16 v11, v11, 0x12c
+    move-result v11
 
-    invoke-static {v8, v11, p0, v9}, Lcom/autonavi/portable/LaneDefaults;->appendSat(Lcom/autonavi/gbl/pos/model/LocGpgsv;ILandroid/location/GnssStatus;I)V
+    const/high16 v12, 0x41200000    # 10.0f
+
+    mul-float v11, v11, v12
+
+    invoke-static {v11}, Ljava/lang/Math;->round(F)I
+
+    move-result v11
+
+    if-gez v11, :cond_6
+
+    const/4 v11, 0x0
 
     goto :goto_2
 
     :cond_6
-    :goto_1
-    nop
+    const/16 v12, 0x3e7
+
+    if-le v11, v12, :cond_7
+
+    const/16 v11, 0x3e7
 
     :cond_7
     :goto_2
-    add-int/lit8 v9, v9, 0x1
+    shl-int/lit8 v8, v8, 0x18
+
+    shl-int/lit8 v11, v11, 0x8
+
+    or-int/2addr v8, v11
+
+    or-int/2addr v8, v6
+
+    invoke-static {v9, v10, v8}, Lcom/autonavi/portable/LaneDefaults;->insertTop16(Lcom/autonavi/gbl/pos/model/LocGpgsv;II)V
+
+    :cond_8
+    :goto_3
+    add-int/lit8 v6, v6, 0x1
 
     goto :goto_0
 
-    :cond_8
+    :cond_9
+    invoke-static {v5, p0}, Lcom/autonavi/portable/LaneDefaults;->finalizeGsv(Lcom/autonavi/gbl/pos/model/LocGpgsv;Landroid/location/GnssStatus;)V
+
+    invoke-static {v4, p0}, Lcom/autonavi/portable/LaneDefaults;->finalizeGsv(Lcom/autonavi/gbl/pos/model/LocGpgsv;Landroid/location/GnssStatus;)V
+
+    invoke-static {v1, p0}, Lcom/autonavi/portable/LaneDefaults;->finalizeGsv(Lcom/autonavi/gbl/pos/model/LocGpgsv;Landroid/location/GnssStatus;)V
+
     invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
 
-    move-result-wide v11
+    move-result-wide v8
 
-    sput v10, Lcom/autonavi/portable/LaneDefaults;->lastUsedSatellites:I
+    sput v7, Lcom/autonavi/portable/LaneDefaults;->lastUsedSatellites:I
 
-    sput-wide v11, Lcom/autonavi/portable/LaneDefaults;->lastGnssElapsedMs:J
+    sput-wide v8, Lcom/autonavi/portable/LaneDefaults;->lastGnssElapsedMs:J
 
     invoke-static {}, Lcom/autosdk/bussiness/location/LocationController;->getInstance()Lcom/autosdk/bussiness/location/LocationController;
 
@@ -414,45 +399,15 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
     if-eqz p0, :cond_a
 
-    invoke-static {v11, v12}, Ljava/math/BigInteger;->valueOf(J)Ljava/math/BigInteger;
+    invoke-static {v8, v9}, Ljava/math/BigInteger;->valueOf(J)Ljava/math/BigInteger;
 
     move-result-object v0
 
-    const/4 v9, 0x4
+    invoke-static {p0, v5, v0}, Lcom/autonavi/portable/LaneDefaults;->sendIfNonEmpty(Lcom/autosdk/bussiness/location/LocationController;Lcom/autonavi/gbl/pos/model/LocGpgsv;Ljava/math/BigInteger;)V
 
-    new-array v10, v9, [Lcom/autonavi/gbl/pos/model/LocGpgsv;
+    invoke-static {p0, v4, v0}, Lcom/autonavi/portable/LaneDefaults;->sendIfNonEmpty(Lcom/autosdk/bussiness/location/LocationController;Lcom/autonavi/gbl/pos/model/LocGpgsv;Ljava/math/BigInteger;)V
 
-    aput-object v1, v10, v2
-
-    aput-object v4, v10, v3
-
-    aput-object v6, v10, v5
-
-    aput-object v8, v10, v7
-
-    nop
-
-    :goto_3
-    if-ge v2, v9, :cond_a
-
-    aget-object v1, v10, v2
-
-    iget v1, v1, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
-
-    if-lez v1, :cond_9
-
-    aget-object v1, v10, v2
-
-    iput-object v0, v1, Lcom/autonavi/gbl/pos/model/LocGpgsv;->tickTime:Ljava/math/BigInteger;
-
-    aget-object v1, v10, v2
-
-    invoke-virtual {p0, v1}, Lcom/autosdk/bussiness/location/LocationController;->setGsvInfo(Lcom/autonavi/gbl/pos/model/LocGpgsv;)V
-
-    :cond_9
-    add-int/lit8 v2, v2, 0x1
-
-    goto :goto_3
+    invoke-static {p0, v1, v0}, Lcom/autonavi/portable/LaneDefaults;->sendIfNonEmpty(Lcom/autosdk/bussiness/location/LocationController;Lcom/autonavi/gbl/pos/model/LocGpgsv;Ljava/math/BigInteger;)V
 
     :cond_a
     return v3
@@ -492,12 +447,154 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
     return p0
 .end method
 
+.method private static finalizeGsv(Lcom/autonavi/gbl/pos/model/LocGpgsv;Landroid/location/GnssStatus;)V
+    .locals 6
+
+    iget v0, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
+
+    const/4 v1, 0x0
+
+    const/4 v2, 0x0
+
+    :goto_0
+    if-ge v2, v0, :cond_1
+
+    iget-object v3, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
+
+    aget v3, v3, v2
+
+    and-int/lit16 v3, v3, 0xff
+
+    iget-object v4, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->elevation:[I
+
+    invoke-virtual {p1, v3}, Landroid/location/GnssStatus;->getElevationDegrees(I)F
+
+    move-result v5
+
+    float-to-int v5, v5
+
+    aput v5, v4, v2
+
+    iget-object v4, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->azimuth:[I
+
+    invoke-virtual {p1, v3}, Landroid/location/GnssStatus;->getAzimuthDegrees(I)F
+
+    move-result v5
+
+    float-to-int v5, v5
+
+    aput v5, v4, v2
+
+    invoke-virtual {p1, v3}, Landroid/location/GnssStatus;->getCn0DbHz(I)F
+
+    move-result v3
+
+    float-to-int v3, v3
+
+    if-gez v3, :cond_0
+
+    const/4 v3, 0x0
+
+    :cond_0
+    iget-object v4, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
+
+    aput v3, v4, v2
+
+    add-int/lit8 v2, v2, 0x1
+
+    goto :goto_0
+
+    :cond_1
+    return-void
+.end method
+
 .method public static getRealAuthState()I
     .locals 1
 
     sget v0, Lcom/autonavi/portable/LaneDefaults;->realAuthState:I
 
     return v0
+.end method
+
+.method private static insertTop16(Lcom/autonavi/gbl/pos/model/LocGpgsv;II)V
+    .locals 7
+
+    iget v0, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
+
+    ushr-int/lit8 v1, p2, 0x8
+
+    const/16 v2, 0xf
+
+    const/16 v3, 0x10
+
+    if-lt v0, v3, :cond_0
+
+    iget-object v4, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
+
+    aget v4, v4, v2
+
+    ushr-int/lit8 v4, v4, 0x8
+
+    if-gt v1, v4, :cond_0
+
+    return-void
+
+    :cond_0
+    if-ge v0, v3, :cond_1
+
+    move v2, v0
+
+    :cond_1
+    :goto_0
+    if-lez v2, :cond_2
+
+    iget-object v4, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
+
+    add-int/lit8 v5, v2, -0x1
+
+    aget v4, v4, v5
+
+    ushr-int/lit8 v4, v4, 0x8
+
+    if-le v1, v4, :cond_2
+
+    iget-object v4, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
+
+    iget-object v6, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
+
+    aget v6, v6, v5
+
+    aput v6, v4, v2
+
+    iget-object v4, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->prn:[I
+
+    iget-object v6, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->prn:[I
+
+    aget v5, v6, v5
+
+    aput v5, v4, v2
+
+    add-int/lit8 v2, v2, -0x1
+
+    goto :goto_0
+
+    :cond_2
+    iget-object v1, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->snr:[I
+
+    aput p2, v1, v2
+
+    iget-object p2, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->prn:[I
+
+    aput p1, p2, v2
+
+    if-ge v0, v3, :cond_3
+
+    add-int/lit8 v0, v0, 0x1
+
+    iput v0, p0, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
+
+    :cond_3
+    return-void
 .end method
 
 .method public static isNativeLaneServiceReady()Z
@@ -804,6 +901,21 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
     const/4 p0, 0x0
 
     return p0
+.end method
+
+.method private static sendIfNonEmpty(Lcom/autosdk/bussiness/location/LocationController;Lcom/autonavi/gbl/pos/model/LocGpgsv;Ljava/math/BigInteger;)V
+    .locals 1
+
+    iget v0, p1, Lcom/autonavi/gbl/pos/model/LocGpgsv;->num:I
+
+    if-lez v0, :cond_0
+
+    iput-object p2, p1, Lcom/autonavi/gbl/pos/model/LocGpgsv;->tickTime:Ljava/math/BigInteger;
+
+    invoke-virtual {p0, p1}, Lcom/autosdk/bussiness/location/LocationController;->setGsvInfo(Lcom/autonavi/gbl/pos/model/LocGpgsv;)V
+
+    :cond_0
+    return-void
 .end method
 
 .method public static shouldAttemptRenderOnFrame(I)Z
@@ -1464,17 +1576,342 @@ def _patch_lane_sdk_service(text: str) -> str:
     iget-object v1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneLayers:Ljava/util/Map;"""
     text = replace_once(text, render_before, render_after, 'LaneSdkServiceImp.createLaneRender')
 
-    # 销毁指定 Surface 渲染时清空挂载标记及失败重试计数，确保同一 Surface ID 重建后可重新尝试
+    # 销毁指定 Surface 渲染时前置从 4 个缓存 Map 移除条目，再分段 .catchall 释放底层对象，彻底杜绝异常路径僵尸残留
     destroy_before = """.method public destroyLaneRender(I)V
     .locals 4
 
-    const/4 v0, 0x1"""
+    const/4 v0, 0x1
+
+    new-array v0, v0, [Ljava/lang/Object;
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    const/4 v2, 0x0
+
+    aput-object v1, v0, v2
+
+    const-string v1, "LaneSdkServiceImp"
+
+    const-string v3, "destroyLaneRender MapSurfaceId:{?} "
+
+    invoke-static {v1, v3, v0}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    invoke-static {}, Lcom/byd/sdk_model_lane/manager/DecisionManager;->getInstance()Lcom/byd/sdk_model_lane/manager/DecisionManager;
+
+    move-result-object v0
+
+    invoke-static {p1}, Lcom/autosdk/bussiness/map/SurfaceViewID;->transform2LaneRender(I)I
+
+    move-result v1
+
+    invoke-virtual {v0, v1}, Lcom/byd/sdk_model_lane/manager/DecisionManager;->removeDecisionControl(I)V
+
+    iget-object v0, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneLayers:Ljava/util/Map;
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    invoke-interface {v0, v1}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Lcom/byd/sdk_model_lane/control/LaneLayerController;
+
+    if-eqz v0, :cond_0
+
+    invoke-virtual {v0, v2}, Lcom/byd/sdk_model_lane/control/LaneLayerController;->enterLane(Z)V
+
+    invoke-virtual {v0}, Lcom/byd/sdk_model_lane/control/LaneLayerController;->destroyLane()V
+
+    iget-object v0, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneLayers:Ljava/util/Map;
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    invoke-interface {v0, v1}, Ljava/util/Map;->remove(Ljava/lang/Object;)Ljava/lang/Object;
+
+    :cond_0
+    iget-object v0, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneRenderServiceHashMap:Ljava/util/Map;
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    invoke-interface {v0, v1}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Lcom/autonavi/gbl/lane/LaneRenderService;
+
+    if-eqz v0, :cond_1
+
+    const/4 v1, 0x2
+
+    if-eq p1, v1, :cond_1
+
+    invoke-virtual {v0}, Lcom/autonavi/gbl/lane/LaneRenderService;->detachMapView()Z
+
+    invoke-virtual {v0}, Lcom/autonavi/gbl/lane/LaneRenderService;->unInit()V
+
+    iget-object v1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->mLaneService:Lcom/autonavi/gbl/lane/LaneService;
+
+    invoke-virtual {v1, v0}, Lcom/autonavi/gbl/lane/LaneService;->destroyLaneRenderService(Lcom/autonavi/gbl/lane/LaneRenderService;)Z
+
+    iget-object v0, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneRenderServiceHashMap:Ljava/util/Map;
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    invoke-interface {v0, v1}, Ljava/util/Map;->remove(Ljava/lang/Object;)Ljava/lang/Object;
+
+    :cond_1
+    iget-object v0, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneObservers:Ljava/util/Map;
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    invoke-interface {v0, v1}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Lcom/byd/sdk_model_lane/observer/BydLaneObserverImp;
+
+    if-eqz v0, :cond_2
+
+    iget-object v1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->mLaneService:Lcom/autonavi/gbl/lane/LaneService;
+
+    invoke-virtual {v1, v0}, Lcom/autonavi/gbl/lane/LaneService;->removeLaneObserver(Lcom/autonavi/gbl/lane/observer/ILaneObserver;)V
+
+    iget-object v1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->mLaneService:Lcom/autonavi/gbl/lane/LaneService;
+
+    invoke-virtual {v1, v0}, Lcom/autonavi/gbl/lane/LaneService;->removeLaneDiagnosisObserver(Lcom/autonavi/gbl/lane/observer/ILaneDiagnosisObserver;)V
+
+    const/4 v1, 0x0
+
+    invoke-virtual {v0, v1}, Lcom/byd/sdk_model_lane/observer/BydLaneObserverImp;->setLayerController(Lcom/byd/sdk_model_lane/common/interfaces/ILaneLayerController;)V
+
+    iget-object v0, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneObservers:Ljava/util/Map;
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object p1
+
+    invoke-interface {v0, p1}, Ljava/util/Map;->remove(Ljava/lang/Object;)Ljava/lang/Object;
+
+    :cond_2
+    return-void
+.end method"""
     destroy_after = """.method public destroyLaneRender(I)V
-    .locals 4
+    .locals 5
 
     invoke-static {p1}, Lcom/autonavi/portable/LaneDefaults;->resetRenderState(I)V
 
-    const/4 v0, 0x1"""
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v0
+
+    filled-new-array {v0}, [Ljava/lang/Object;
+
+    move-result-object v0
+
+    const-string v1, "LaneSdkServiceImp"
+
+    const-string v2, "destroyLaneRender MapSurfaceId:{?} "
+
+    invoke-static {v1, v2, v0}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v0
+
+    iget-object v1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneLayers:Ljava/util/Map;
+
+    invoke-interface {v1, v0}, Ljava/util/Map;->remove(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v1
+
+    check-cast v1, Lcom/byd/sdk_model_lane/control/LaneLayerController;
+
+    iget-object v2, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneRenderServiceHashMap:Ljava/util/Map;
+
+    invoke-interface {v2, v0}, Ljava/util/Map;->remove(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v2
+
+    check-cast v2, Lcom/autonavi/gbl/lane/LaneRenderService;
+
+    iget-object v3, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->hashLaneResource:Ljava/util/Map;
+
+    invoke-interface {v3, v0}, Ljava/util/Map;->remove(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v3
+
+    check-cast v3, Lcom/byd/sdk_model_lane/observer/LaneResourceProxyImpl;
+
+    iget-object v4, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->laneObservers:Ljava/util/Map;
+
+    invoke-interface {v4, v0}, Ljava/util/Map;->remove(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Lcom/byd/sdk_model_lane/observer/BydLaneObserverImp;
+
+    :try_start_0
+    invoke-static {}, Lcom/byd/sdk_model_lane/manager/DecisionManager;->getInstance()Lcom/byd/sdk_model_lane/manager/DecisionManager;
+
+    move-result-object v4
+
+    invoke-static {p1}, Lcom/autosdk/bussiness/map/SurfaceViewID;->transform2LaneRender(I)I
+
+    move-result p1
+
+    invoke-virtual {v4, p1}, Lcom/byd/sdk_model_lane/manager/DecisionManager;->removeDecisionControl(I)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    goto :goto_0
+
+    :catchall_0
+    move-exception p1
+
+    :goto_0
+    if-eqz v1, :cond_0
+
+    const/4 p1, 0x0
+
+    :try_start_1
+    invoke-virtual {v1, p1}, Lcom/byd/sdk_model_lane/control/LaneLayerController;->enterLane(Z)V
+    :try_end_1
+    .catchall {:try_start_1 .. :try_end_1} :catchall_1
+
+    goto :goto_1
+
+    :catchall_1
+    move-exception p1
+
+    :goto_1
+    :try_start_2
+    invoke-virtual {v1}, Lcom/byd/sdk_model_lane/control/LaneLayerController;->destroyLane()V
+    :try_end_2
+    .catchall {:try_start_2 .. :try_end_2} :catchall_2
+
+    goto :goto_2
+
+    :catchall_2
+    move-exception p1
+
+    :cond_0
+    :goto_2
+    if-eqz v2, :cond_1
+
+    :try_start_3
+    invoke-virtual {v2}, Lcom/autonavi/gbl/lane/LaneRenderService;->detachMapView()Z
+    :try_end_3
+    .catchall {:try_start_3 .. :try_end_3} :catchall_3
+
+    goto :goto_3
+
+    :catchall_3
+    move-exception p1
+
+    :goto_3
+    :try_start_4
+    invoke-virtual {v2}, Lcom/autonavi/gbl/lane/LaneRenderService;->unInit()V
+    :try_end_4
+    .catchall {:try_start_4 .. :try_end_4} :catchall_4
+
+    goto :goto_4
+
+    :catchall_4
+    move-exception p1
+
+    :goto_4
+    :try_start_5
+    iget-object p1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->mLaneService:Lcom/autonavi/gbl/lane/LaneService;
+
+    if-eqz p1, :cond_1
+
+    invoke-virtual {p1, v2}, Lcom/autonavi/gbl/lane/LaneService;->destroyLaneRenderService(Lcom/autonavi/gbl/lane/LaneRenderService;)Z
+    :try_end_5
+    .catchall {:try_start_5 .. :try_end_5} :catchall_5
+
+    goto :goto_5
+
+    :catchall_5
+    move-exception p1
+
+    :cond_1
+    :goto_5
+    if-eqz v3, :cond_2
+
+    :try_start_6
+    invoke-virtual {v3}, Lcom/byd/sdk_model_lane/observer/LaneResourceProxyImpl;->clearHashLaneResource()V
+    :try_end_6
+    .catchall {:try_start_6 .. :try_end_6} :catchall_6
+
+    goto :goto_6
+
+    :catchall_6
+    move-exception p1
+
+    :cond_2
+    :goto_6
+    if-eqz v0, :cond_5
+
+    :try_start_7
+    iget-object p1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->mLaneService:Lcom/autonavi/gbl/lane/LaneService;
+
+    if-eqz p1, :cond_3
+
+    invoke-virtual {p1, v0}, Lcom/autonavi/gbl/lane/LaneService;->removeLaneObserver(Lcom/autonavi/gbl/lane/observer/ILaneObserver;)V
+    :try_end_7
+    .catchall {:try_start_7 .. :try_end_7} :catchall_7
+
+    goto :goto_7
+
+    :catchall_7
+    move-exception p1
+
+    :cond_3
+    :goto_7
+    :try_start_8
+    iget-object p1, p0, Lcom/byd/sdk_model_lane/LaneSdkServiceImp;->mLaneService:Lcom/autonavi/gbl/lane/LaneService;
+
+    if-eqz p1, :cond_4
+
+    invoke-virtual {p1, v0}, Lcom/autonavi/gbl/lane/LaneService;->removeLaneDiagnosisObserver(Lcom/autonavi/gbl/lane/observer/ILaneDiagnosisObserver;)V
+    :try_end_8
+    .catchall {:try_start_8 .. :try_end_8} :catchall_8
+
+    goto :goto_8
+
+    :catchall_8
+    move-exception p1
+
+    :cond_4
+    :goto_8
+    const/4 p1, 0x0
+
+    :try_start_9
+    invoke-virtual {v0, p1}, Lcom/byd/sdk_model_lane/observer/BydLaneObserverImp;->setLayerController(Lcom/byd/sdk_model_lane/common/interfaces/ILaneLayerController;)V
+    :try_end_9
+    .catchall {:try_start_9 .. :try_end_9} :catchall_9
+
+    goto :goto_9
+
+    :catchall_9
+    move-exception p1
+
+    :cond_5
+    :goto_9
+    return-void
+.end method"""
     text = replace_once(text, destroy_before, destroy_after, 'LaneSdkServiceImp.destroyLaneRender')
 
     stop_before = """.method public stopLane()V
@@ -1590,7 +2027,7 @@ def _patch_lane_map_view_observer(text: str) -> str:
 .end method
 
 .method public onMapViewDestory(J)V
-    .locals 1
+    .locals 2
 
     invoke-super {p0, p1, p2}, Lcom/autosdk/bussiness/map/Observer/MapViewObserver;->onMapViewDestory(J)V
 
@@ -1611,6 +2048,36 @@ def _patch_lane_map_view_observer(text: str) -> str:
     iput-boolean p1, p0, Lcom/byd/sdk_model_lane/observer/LaneMapViewObserver;->mInitMapOk:Z
 
     invoke-static {p2}, Lcom/autonavi/portable/LaneDefaults;->resetRenderState(I)V
+
+    :try_start_0
+    invoke-static {}, Lspi/j60;->a()Landroid/app/Application;
+
+    move-result-object v0
+
+    instance-of v1, v0, Lspi/z72;
+
+    if-eqz v1, :cond_0
+
+    check-cast v0, Lspi/z72;
+
+    const-string v1, "module_service_gd_lane"
+
+    invoke-interface {v0, v1}, Lspi/z72;->getAutoService(Ljava/lang/String;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Lcom/byd/sdk_model_lane/common/interfaces/LaneSdkService;
+
+    if-eqz v0, :cond_0
+
+    invoke-interface {v0, p2}, Lcom/byd/sdk_model_lane/common/interfaces/LaneSdkService;->destroyLaneRender(I)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    return-void
+
+    :catchall_0
+    move-exception p1
 
     :cond_0
     return-void
@@ -1670,6 +2137,44 @@ def _patch_h70(text: str) -> str:
     iput v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->millisecond:I"""
     text = replace_once(text, ms_before, ms_after, 'spi/h70.n_millisecond')
 
+    tick_before = """    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v5
+
+    invoke-static {v5, v6}, Ljava/math/BigInteger;->valueOf(J)Ljava/math/BigInteger;
+
+    move-result-object v1
+
+    iput-object v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->tickTime:Ljava/math/BigInteger;"""
+    tick_after = """    invoke-virtual {p1}, Landroid/location/Location;->getElapsedRealtimeNanos()J
+
+    move-result-wide v5
+
+    const-wide/16 v7, 0x0
+
+    cmp-long v1, v5, v7
+
+    if-lez v1, :cond_tick_fallback
+
+    const-wide/32 v7, 0xf4240
+
+    div-long/2addr v5, v7
+
+    goto :goto_tick_ready
+
+    :cond_tick_fallback
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v5
+
+    :goto_tick_ready
+    invoke-static {v5, v6}, Ljava/math/BigInteger;->valueOf(J)Ljava/math/BigInteger;
+
+    move-result-object v1
+
+    iput-object v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->tickTime:Ljava/math/BigInteger;"""
+    text = replace_once(text, tick_before, tick_after, 'spi/h70.n_tickTime')
+
     num_before = """    const/16 v1, 0x9
 
     iput v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->num:I"""
@@ -1698,6 +2203,732 @@ def _patch_base_sensor_controller(text: str) -> str:
     return v0
 .end method"""
     return replace_once(text, before, after, 'BaseSensorController.setTempToGaoDe')
+
+
+def _patch_byd_auto_hub(text: str) -> str:
+    """前置 Context 判空，白名单初始化后固定置 initialized=true 保证幂等与 destroy 释放，并为 bydAutoSpeed.init 加异常保护。"""
+    before = """    :cond_0
+    const-string v0, "kd"
+
+    invoke-static {p1, v0}, Lcom/autosdk/bussiness/common/utils/CommonUtil;->isTargetProject(Landroid/content/Context;Ljava/lang/String;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_1
+
+    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->proxyMap:Ljava/util/Map;
+
+    const-class v3, Landroid/hardware/bydauto/audio/BYDAutoAudioDevice;
+
+    new-instance v4, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoAudioProxy;
+
+    invoke-direct {v4}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoAudioProxy;-><init>()V
+
+    invoke-interface {v0, v3, v4}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+
+    :cond_1
+    if-nez p1, :cond_2
+
+    new-array p1, v2, [Ljava/lang/Object;
+
+    const-string v0, "Cannot initialize BydAutoHub without a Context"
+
+    invoke-static {v1, v0, p1}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    return-void
+
+    :cond_2
+    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->proxyMap:Ljava/util/Map;
+
+    invoke-interface {v0}, Ljava/util/Map;->values()Ljava/util/Collection;
+
+    move-result-object v0
+
+    invoke-interface {v0}, Ljava/util/Collection;->iterator()Ljava/util/Iterator;
+
+    move-result-object v0
+
+    const/4 v3, 0x1
+
+    move v4, v3
+
+    :cond_3
+    :goto_0
+    invoke-interface {v0}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v5
+
+    if-eqz v5, :cond_4
+
+    invoke-interface {v0}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v5
+
+    check-cast v5, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoProxy;
+
+    invoke-interface {v5, p1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoProxy;->attachDevice(Landroid/content/Context;)Z
+
+    move-result v5
+
+    if-nez v5, :cond_3
+
+    if-eqz v4, :cond_3
+
+    move v4, v2
+
+    goto :goto_0
+
+    :cond_4
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->initialized:Ljava/util/concurrent/atomic/AtomicBoolean;
+
+    invoke-virtual {p1, v4}, Ljava/util/concurrent/atomic/AtomicBoolean;->set(Z)V
+
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->bydAutoSpeed:Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoSpeedProxy()Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
+
+    move-result-object v0
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoStatisticProxy()Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;
+
+    move-result-object v5
+
+    invoke-virtual {p1, v0, v5}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->init(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;)V"""
+    after = """    :cond_0
+    if-nez p1, :cond_2
+
+    new-array p1, v2, [Ljava/lang/Object;
+
+    const-string v0, "Cannot initialize BydAutoHub without a Context"
+
+    invoke-static {v1, v0, p1}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    return-void
+
+    :cond_2
+    const-string v0, "kd"
+
+    invoke-static {p1, v0}, Lcom/autosdk/bussiness/common/utils/CommonUtil;->isTargetProject(Landroid/content/Context;Ljava/lang/String;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_1
+
+    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->proxyMap:Ljava/util/Map;
+
+    const-class v3, Landroid/hardware/bydauto/audio/BYDAutoAudioDevice;
+
+    new-instance v4, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoAudioProxy;
+
+    invoke-direct {v4}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoAudioProxy;-><init>()V
+
+    invoke-interface {v0, v3, v4}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+
+    :cond_1
+    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->proxyMap:Ljava/util/Map;
+
+    invoke-interface {v0}, Ljava/util/Map;->values()Ljava/util/Collection;
+
+    move-result-object v0
+
+    invoke-interface {v0}, Ljava/util/Collection;->iterator()Ljava/util/Iterator;
+
+    move-result-object v0
+
+    const/4 v3, 0x1
+
+    move v4, v2
+
+    :cond_3
+    :goto_0
+    invoke-interface {v0}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v5
+
+    if-eqz v5, :cond_4
+
+    invoke-interface {v0}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v5
+
+    check-cast v5, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoProxy;
+
+    invoke-interface {v5, p1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoProxy;->attachDevice(Landroid/content/Context;)Z
+
+    move-result v5
+
+    if-eqz v5, :cond_3
+
+    move v4, v3
+
+    goto :goto_0
+
+    :cond_4
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->initialized:Ljava/util/concurrent/atomic/AtomicBoolean;
+
+    invoke-virtual {p1, v4}, Ljava/util/concurrent/atomic/AtomicBoolean;->set(Z)V
+
+    :try_start_0
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->bydAutoSpeed:Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;
+
+    if-eqz p1, :cond_speed_done
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoSpeedProxy()Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
+
+    move-result-object v0
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoStatisticProxy()Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;
+
+    move-result-object v5
+
+    invoke-virtual {p1, v0, v5}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->init(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    goto :goto_speed_done
+
+    :catchall_0
+    move-exception p1
+
+    :cond_speed_done
+    :goto_speed_done"""
+    return replace_once(text, before, after, 'BydAutoHub.onInit')
+
+
+def _patch_byd_auto_speed(text: str) -> str:
+    """恢复实车 CAN 真实轮速优先（代理就绪、样本新鲜 <=3s 且 0<=v<282），无 BYD 框架或异常时零崩溃无缝回退 PortableSpeed.kmh()。"""
+    fields_before = """.field private interSpotLimited:I
+
+.field private lastSpeedTime:J"""
+    fields_after = """.field private interSpotLimited:I
+
+.field private lastCanDeviceMs:J
+
+.field private lastCanRealMs:J
+
+.field private lastSpeedTime:J"""
+    text = replace_once(text, fields_before, fields_after, 'BydAutoSpeed.fields')
+
+    power_field_before = """.field private final onSpeedSignalChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnSpeedSignalChangeListener;
+
+.field private speedFromDevice:D"""
+    power_field_after = """.field private final onSpeedSignalChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnSpeedSignalChangeListener;
+
+.field private powerListenerBound:Z
+
+.field private speedFromDevice:D"""
+    text = replace_once(text, power_field_before, power_field_after, 'BydAutoSpeed.power_field')
+
+    bound_fields_before = """.field private final speedInterval:J
+
+.field private speedProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
+
+.field private statisticProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;"""
+    bound_fields_after = """.field private final speedInterval:J
+
+.field private speedListenerBound:Z
+
+.field private speedProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
+
+.field private statListenerBound:Z
+
+.field private statisticProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;"""
+    text = replace_once(text, bound_fields_before, bound_fields_after, 'BydAutoSpeed.bound_fields')
+
+    helper_before = """.method private varargs isValidLimits([I)Z"""
+    helper_after = """.method private static isFreshCanSpeed(DJJ)Z
+    .locals 2
+
+    sub-long/2addr p4, p2
+
+    const-wide/16 v0, 0x0
+
+    cmp-long p2, p2, v0
+
+    if-lez p2, :cond_0
+
+    cmp-long p2, p4, v0
+
+    if-ltz p2, :cond_0
+
+    const-wide/16 p2, 0xbb8
+
+    cmp-long p2, p4, p2
+
+    if-gtz p2, :cond_0
+
+    const-wide/16 p2, 0x0
+
+    cmpl-double p2, p0, p2
+
+    if-ltz p2, :cond_0
+
+    const-wide p2, 0x4071a00000000000L    # 282.0
+
+    cmpg-double p0, p0, p2
+
+    if-gez p0, :cond_0
+
+    const/4 p0, 0x1
+
+    goto :goto_0
+
+    :cond_0
+    const/4 p0, 0x0
+
+    :goto_0
+    return p0
+.end method
+
+.method private varargs isValidLimits([I)Z"""
+    text = replace_once(text, helper_before, helper_after, 'BydAutoSpeed.isFreshCanSpeed')
+
+    valid_before = """.method private isValidSpeedFromDevice(D)Z
+    .locals 2
+
+    const-wide/16 v0, 0x0
+
+    cmpg-double v0, v0, p1
+
+    if-gtz v0, :cond_0
+
+    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
+
+    invoke-virtual {v0}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->getMaxSpeed()D
+
+    move-result-wide v0
+
+    cmpg-double p1, p1, v0
+
+    if-gez p1, :cond_0
+
+    const/4 p1, 0x1
+
+    goto :goto_0
+
+    :cond_0
+    const/4 p1, 0x0
+
+    :goto_0
+    return p1
+.end method"""
+    valid_after = """.method private isValidSpeedFromDevice(D)Z
+    .locals 4
+
+    const-wide v0, 0x4071a00000000000L    # 282.0
+
+    :try_start_0
+    iget-object v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
+
+    if-eqz v2, :cond_0
+
+    invoke-virtual {v2}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->getMaxSpeed()D
+
+    move-result-wide v0
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    goto :goto_0
+
+    :catchall_0
+    move-exception v2
+
+    :cond_0
+    :goto_0
+    const-wide/16 v2, 0x0
+
+    cmpl-double v2, p1, v2
+
+    if-ltz v2, :cond_1
+
+    cmpg-double p1, p1, v0
+
+    if-gez p1, :cond_1
+
+    const/4 p1, 0x1
+
+    goto :goto_1
+
+    :cond_1
+    const/4 p1, 0x0
+
+    :goto_1
+    return p1
+.end method"""
+    text = replace_once(text, valid_before, valid_after, 'BydAutoSpeed.isValidSpeedFromDevice')
+
+    dev_cb_before = """    iput-wide p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V"""
+    dev_cb_after = """    iput-wide p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
+
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v0
+
+    iput-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanDeviceMs:J
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V"""
+    text = replace_once(text, dev_cb_before, dev_cb_after, 'BydAutoSpeed.lambda$new$1_ts')
+
+    real_cb_before = """    iput-wide p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V"""
+    real_cb_after = """    iput-wide p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v0
+
+    iput-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
+
+    invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V"""
+    text = replace_once(text, real_cb_before, real_cb_after, 'BydAutoSpeed.lambda$new$2_ts')
+
+    read_before = """.method private tryNotifyListeners()V"""
+    read_after = """.method private readCanSpeed(Z)D
+    .locals 12
+
+    :try_start_0
+    iget-object v1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
+
+    if-eqz v1, :cond_5
+
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->isReady()Z
+
+    move-result v0
+
+    if-eqz v0, :cond_5
+
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v6
+
+    const-wide v8, 0x4071a00000000000L    # 282.0
+
+    const-wide/16 v10, 0x0
+
+    if-eqz p1, :cond_2
+
+    iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    iget-wide v4, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
+
+    invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_0
+
+    iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    return-wide v0
+
+    :cond_0
+    iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
+
+    iget-wide v4, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanDeviceMs:J
+
+    invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_1
+
+    iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_1
+
+    return-wide v0
+
+    :cond_1
+    :try_start_1
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->getCurrentSpeedDouble()D
+
+    move-result-wide v2
+    :try_end_1
+    .catchall {:try_start_1 .. :try_end_1} :catchall_0
+
+    goto :goto_0
+
+    :catchall_0
+    move-exception v0
+
+    const-wide/high16 v2, -0x4010000000000000L    # -1.0
+
+    :goto_0
+    cmpl-double p1, v2, v10
+
+    if-ltz p1, :cond_4
+
+    cmpg-double p1, v2, v8
+
+    if-gez p1, :cond_4
+
+    :try_start_2
+    iput-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    iput-wide v6, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
+
+    return-wide v2
+
+    :cond_2
+    iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
+
+    iget-wide v4, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanDeviceMs:J
+
+    invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_3
+
+    iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
+
+    return-wide v0
+
+    :cond_3
+    iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    iget-wide v4, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
+
+    invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_4
+
+    iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    return-wide v0
+
+    :cond_4
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->getCurrentSpeed()D
+
+    move-result-wide v0
+
+    cmpl-double p1, v0, v10
+
+    if-ltz p1, :cond_5
+
+    cmpg-double p1, v0, v8
+
+    if-gez p1, :cond_5
+
+    iput-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
+
+    iput-wide v6, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanDeviceMs:J
+    :try_end_2
+    .catchall {:try_start_2 .. :try_end_2} :catchall_1
+
+    return-wide v0
+
+    :catchall_1
+    move-exception v0
+
+    :cond_5
+    invoke-static {}, Lcom/autonavi/portable/PortableSpeed;->kmh()D
+
+    move-result-wide v0
+
+    return-wide v0
+.end method
+
+.method private tryNotifyListeners()V"""
+    text = replace_once(text, read_before, read_after, 'BydAutoSpeed.readCanSpeed')
+
+    cur_before = """.method public currentSpeed()D
+    .locals 2
+
+    invoke-static {}, Lcom/autonavi/portable/PortableSpeed;->kmh()D
+
+    move-result-wide v0
+
+    return-wide v0
+.end method"""
+    cur_after = """.method public currentSpeed()D
+    .locals 2
+
+    const/4 v0, 0x0
+
+    invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D
+
+    move-result-wide v0
+
+    return-wide v0
+.end method"""
+    text = replace_once(text, cur_before, cur_after, 'BydAutoSpeed.currentSpeed')
+
+    cached_before = """.method public getCachedSpeed()D
+    .locals 2
+
+    invoke-static {}, Lcom/autonavi/portable/PortableSpeed;->kmh()D
+
+    move-result-wide v0
+
+    return-wide v0
+.end method"""
+    cached_after = """.method public getCachedSpeed()D
+    .locals 2
+
+    const/4 v0, 0x0
+
+    invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D
+
+    move-result-wide v0
+
+    return-wide v0
+.end method"""
+    text = replace_once(text, cached_before, cached_after, 'BydAutoSpeed.getCachedSpeed')
+
+    init_before = """    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onCurrentSpeedChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnCurrentSpeedChangeListener;
+
+    invoke-virtual {p1, v0}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->addCurrentSpeedChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnCurrentSpeedChangeListener;)V
+
+    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onRealSpeedChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnRealSpeedChangeListener;
+
+    invoke-virtual {p1, v0}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->addRealSpeedChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnRealSpeedChangeListener;)V
+
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onSpeedSignalChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnSpeedSignalChangeListener;
+
+    invoke-virtual {p2, p1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;->addSpeedSignalChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnSpeedSignalChangeListener;)V
+
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onCurrentSpeedChangeStatisticListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnCurrentSpeedChangeStatisticListener;
+
+    invoke-virtual {p2, p1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;->addCurrentSpeedChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnCurrentSpeedChangeStatisticListener;)V
+
+    invoke-static {}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getInstance()Lcom/autosdk/bussiness/vehicle/BydAutoHub;
+
+    move-result-object p1
+
+    invoke-virtual {p1}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoBodyworkProxy()Lcom/autosdk/bussiness/vehicle/proxy/BydAutoBodyworkProxy;
+
+    move-result-object p1
+
+    new-instance v0, Lspi/x00;
+
+    invoke-direct {v0, p0, p2}, Lspi/x00;-><init>(Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;)V
+
+    invoke-virtual {p1, v0}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoBodyworkProxy;->addPowerLevelListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoBodyworkProxy$OnPowerLevelListener;)V"""
+    init_after = """    const/4 v0, 0x1
+
+    if-eqz p1, :cond_0
+
+    iget-boolean v1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedListenerBound:Z
+
+    if-nez v1, :cond_0
+
+    :try_start_0
+    iget-object v1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onCurrentSpeedChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnCurrentSpeedChangeListener;
+
+    invoke-virtual {p1, v1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->addCurrentSpeedChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnCurrentSpeedChangeListener;)V
+
+    iget-object v1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onRealSpeedChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnRealSpeedChangeListener;
+
+    invoke-virtual {p1, v1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->addRealSpeedChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy$OnRealSpeedChangeListener;)V
+
+    iput-boolean v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedListenerBound:Z
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    goto :goto_0
+
+    :catchall_0
+    move-exception p1
+
+    :cond_0
+    :goto_0
+    if-eqz p2, :cond_1
+
+    iget-boolean p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->statListenerBound:Z
+
+    if-nez p1, :cond_1
+
+    :try_start_1
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onSpeedSignalChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnSpeedSignalChangeListener;
+
+    invoke-virtual {p2, p1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;->addSpeedSignalChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnSpeedSignalChangeListener;)V
+
+    iget-object p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->onCurrentSpeedChangeStatisticListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnCurrentSpeedChangeStatisticListener;
+
+    invoke-virtual {p2, p1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;->addCurrentSpeedChangeListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnCurrentSpeedChangeStatisticListener;)V
+
+    iput-boolean v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->statListenerBound:Z
+    :try_end_1
+    .catchall {:try_start_1 .. :try_end_1} :catchall_1
+
+    goto :goto_1
+
+    :catchall_1
+    move-exception p1
+
+    :cond_1
+    :goto_1
+    iget-boolean p1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->powerListenerBound:Z
+
+    if-nez p1, :cond_3
+
+    :try_start_2
+    invoke-static {}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getInstance()Lcom/autosdk/bussiness/vehicle/BydAutoHub;
+
+    move-result-object p1
+
+    if-eqz p1, :cond_2
+
+    invoke-virtual {p1}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoBodyworkProxy()Lcom/autosdk/bussiness/vehicle/proxy/BydAutoBodyworkProxy;
+
+    move-result-object p1
+
+    goto :goto_2
+
+    :cond_2
+    const/4 p1, 0x0
+
+    :goto_2
+    if-eqz p1, :cond_3
+
+    if-eqz p2, :cond_3
+
+    new-instance v1, Lspi/x00;
+
+    invoke-direct {v1, p0, p2}, Lspi/x00;-><init>(Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy;)V
+
+    invoke-virtual {p1, v1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoBodyworkProxy;->addPowerLevelListener(Lcom/autosdk/bussiness/vehicle/proxy/BydAutoBodyworkProxy$OnPowerLevelListener;)V
+
+    iput-boolean v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->powerListenerBound:Z
+    :try_end_2
+    .catchall {:try_start_2 .. :try_end_2} :catchall_2
+
+    goto :goto_3
+
+    :catchall_2
+    move-exception p1
+
+    :cond_3
+    :goto_3"""
+    text = replace_once(text, init_before, init_after, 'BydAutoSpeed.init')
+
+    real_before = """.method public realSpeed()D
+    .locals 2
+
+    invoke-static {}, Lcom/autonavi/portable/PortableSpeed;->kmh()D
+
+    move-result-wide v0
+
+    return-wide v0
+.end method"""
+    real_after = """.method public realSpeed()D
+    .locals 2
+
+    const/4 v0, 0x1
+
+    invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D
+
+    move-result-wide v0
+
+    return-wide v0
+.end method"""
+    return replace_once(text, real_before, real_after, 'BydAutoSpeed.realSpeed')
 
 
 def _patch_abs_auto_proxy(text: str) -> str:
@@ -1853,6 +3084,8 @@ _PATCHERS = {
     'smali_classes9/spi/gd1.smali': _patch_mvp_fragment_config,
     'smali_classes10/spi/h70.smali': _patch_h70,
     'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali': _patch_base_sensor_controller,
+    'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali': _patch_byd_auto_hub,
+    'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali': _patch_byd_auto_speed,
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali': _patch_abs_auto_proxy,
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali': _patch_location_controller,
     'smali_classes15/com/byd/automap/application/AutoApplication.smali': _patch_auto_application,
