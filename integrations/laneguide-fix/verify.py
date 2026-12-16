@@ -1,4 +1,4 @@
-"""独立审计精修后的导航 APK：校验签名、对齐、未改动资源零篡改及原包字节码语义。"""
+"""独立审计精修后的导航 APK：校验签名、对齐、未改动资源零篡改及原包字节码语义与新增视图的独立重编结果。"""
 from __future__ import annotations
 
 import hashlib
@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 
 from project import APKTOOL, BT, JAVA_HOME, digest, run  # noqa: E402
 from build import ensure_dextool, reset_tmp_dir  # noqa: E402
+from road_lane import LISTENER, PRESENTER, ROAD_DEX, VIEW, compile_road_lane  # noqa: E402
 from patch import (  # noqa: E402
     ANDROID_NS,
     BYD_COMMON_PERMISSIONS,
@@ -78,6 +79,11 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         assert dst_zf.testzip() is None
         assert len(dst_zf.namelist()) == len(set(dst_zf.namelist()))
         assert dst_zf.getinfo('resources.arsc').compress_type == zipfile.ZIP_STORED, 'resources.arsc must remain STORED'
+        added = set(dst_zf.namelist()) - set(src_zf.namelist())
+        assert {name for name in added if not name.startswith('META-INF/')} == {ROAD_DEX}
+        road = dst_zf.read(ROAD_DEX)
+        assert road == compile_road_lane(VERIFY_TMP / 'road_lane')
+        assert record['added_dex'] == {'dex': ROAD_DEX, 'sha256': sha256_bytes(road)}
         for info in src_zf.infolist():
             name = info.filename
             if name.startswith('META-INF/'):
@@ -161,6 +167,13 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         assert cls_desc in proxy
     assert '.catchall' in proxy
 
+    presenter = (patched_smali_root / PRESENTER).read_text(encoding='utf-8')
+    listener = (patched_smali_root / LISTENER).read_text(encoding='utf-8')
+    assert VIEW + '->show(' in presenter and VIEW + '->progress(' in presenter
+    assert VIEW + '->hide(' in listener and '->setEnterLane(Z)V' in listener
+    assert '->laneOpen:' in presenter and '->getPreviewMode()Z' in presenter
+    assert '->w(Ljava/util/ArrayList;Ljava/util/ArrayList;Ljava/util/ArrayList;Ljava/util/ArrayList;)V' in presenter
+
     lane_aos = (patched_smali_root / 'smali_classes5/com/byd/sdk_model_lane/aos/LaneAosManager.smali').read_text(encoding='utf-8')
     assert 'shouldSkipAuthSync' not in lane_aos
     assert 'vid real:' not in lane_aos and 'setVid vid:' not in lane_aos
@@ -185,6 +198,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         'preserved_entries_checked': preserved_checked,
         'smali_classes_audited': total_classes_checked,
         'bounded_modified_classes': len(verified_changed),
+        'road_guidance_dex_rebuilt': ROAD_DEX,
         'manifest_byd_common_permissions': list(BYD_COMMON_PERMISSIONS),
         'manifest_home_category_removed': True,
         'manifest_carlife_typo_fixed': True,

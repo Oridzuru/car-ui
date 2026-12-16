@@ -621,6 +621,23 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
 
         self.assertEqual(list(EXPECTED_CHANGED_SMALI), sorted(changed))
 
+        # Check the reassembled callbacks, including the HD handoff and stale-view cleanup.
+        import road_lane
+        presenter = (roundtrip_root / road_lane.PRESENTER).read_text(encoding='utf-8')
+        listener = (roundtrip_root / road_lane.LISTENER).read_text(encoding='utf-8')
+        bridge = presenter.split('.method private showLaneInfo(', 1)[1].split('.end method', 1)[0]
+        self.assertNotIn('SDSRUtils', bridge)
+        for field in ('->laneOpen:', '->backLane:', '->frontLane:', 'LaneControl;->c:Z',
+                      '->getPreviewMode()Z', '->isLongPreviewMode()Z', road_lane.VIEW + '->show('):
+            self.assertIn(field, bridge)
+        for method in ('onDestroyView', 'onStop', 'onNaviStop', 'onHideNaviLaneInfo', 'showPreview'):
+            body = presenter.split('.method public ' + method + '(', 1)[1].split('.end method', 1)[0]
+            self.assertIn(road_lane.HIDE, body)
+        self.assertIn(road_lane.VIEW + '->progress(Ljava/lang/Object;IJZ)V', presenter)
+        handoff = listener.split('.method public enterLaneChanged(Z)V', 1)[1].split('.end method', 1)[0]
+        self.assertIn('->setEnterLane(Z)V', handoff)
+        self.assertIn(road_lane.VIEW + '->hide(Ljava/lang/Object;)V', handoff)
+
         # 逐项核查全部修复要求的关键字节码特征
         mf2 = (decoded_root / 'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali').read_text(encoding='utf-8')
         self.assertEqual(1, mf2.count('SharePreferenceKeyEnum;->laneOpen'))

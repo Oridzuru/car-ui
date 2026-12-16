@@ -4,12 +4,15 @@
 1. 修复本地确定性 Bug（云控不对称覆写用户偏好、假激活阻断合法授权同步、GNSS 星历截断与丢点、
    无温度计拦截陀螺仪、BYD 车身代理安全白名单挂载、Manifest 权限/CATEGORY_HOME/拼写、
    虚拟屏切回漏调尺寸变更、车道渲染失败误标完成与销毁重建重试计数重置、高频写盘与泄漏扫描轮询）。
-2. 严禁伪造授权凭据、严禁绕过云端鉴权或篡改真实身份。
+2. 标清分车道引导基于导航回调，模拟定位只在显式开启的 AVD 回放上展示。
+3. 严禁伪造授权凭据、严禁绕过云端鉴权或篡改真实身份。
 """
 from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+
+import road_lane
 
 PACKAGE = 'com.autonavi.laneguide'
 INPUT_REL = 'outputs/device/2026-12-16-active-nav/com.autonavi.laneguide.apk'
@@ -50,11 +53,13 @@ TARGET_DEX_TO_DIR = {
     'classes17.dex': 'smali_classes17',
 }
 
-# 原始 DEX 中受控修改的 Smali 文件清单
+# 原始 DEX 中受控修改的 Smali 文件清单，独立引导视图单独编译
 EXPECTED_CHANGED_SMALI = (
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali',
     'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali',
+    road_lane.PRESENTER,
+    road_lane.LISTENER,
     'smali_classes10/spi/h70.smali',
     'smali_classes15/com/byd/automap/application/AutoApplication.smali',
     'smali_classes16/com/autonavi/portable/LaneDefaults.smali',
@@ -1835,6 +1840,8 @@ def _patch_lane_defaults(text: str) -> str:
 
 
 _PATCHERS = {
+    road_lane.PRESENTER: road_lane.patch_presenter,
+    road_lane.LISTENER: road_lane.patch_listener,
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali': _patch_map_func_two,
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo$c.smali': _patch_map_func_two_callback,
     'smali_classes2/spi/pa3$b.smali': _patch_gray_config_callback,

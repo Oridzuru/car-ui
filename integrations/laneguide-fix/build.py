@@ -16,6 +16,7 @@ sys.path.insert(0, str(PROJECT / 'scripts'))
 sys.path.insert(0, str(HERE))
 
 from project import APKTOOL, BT, JAVA_HOME, digest, run, signing  # noqa: E402
+from road_lane import ROAD_DEX, compile_road_lane  # noqa: E402
 from patch import (  # noqa: E402
     ANDROID_NS,
     EXPECTED_CHANGED_SMALI,
@@ -245,9 +246,13 @@ def build(output_path: Path | None = None) -> Path:
         )
 
     # 3. 流式重封装 APK：严格保留 resources.arsc / .so / assets 等全部未改动条目的原始字节与压缩属性
+    road = compile_road_lane(TMP_ROOT / 'road_lane')
     unsigned_apk = TMP_ROOT / 'laneguide-fixed-unsigned.apk'
     preserved_count = 0
     with zipfile.ZipFile(input_apk, 'r') as src_zf, zipfile.ZipFile(unsigned_apk, 'w') as dst_zf:
+        if ROAD_DEX in src_zf.namelist():
+            raise RuntimeError(f'Input already contains {ROAD_DEX}')
+        dst_zf.writestr(zipfile.ZipInfo(ROAD_DEX), road, compress_type=zipfile.ZIP_DEFLATED)
         for info in src_zf.infolist():
             name = info.filename
             if name.startswith('META-INF/') and (
@@ -292,6 +297,7 @@ def build(output_path: Path | None = None) -> Path:
         'signing_cert_sha256': cert_sha256,
         'manifest_changes': manifest_stats,
         'modified_dex': dex_records,
+        'added_dex': {'dex': ROAD_DEX, 'sha256': sha256_bytes(road)},
         'changed_smali': sorted(changed_smali),
         'preserved_entries_count': preserved_count,
     }
