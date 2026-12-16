@@ -22,7 +22,7 @@ public final class MapBridge {
   return found!=null?found:DEFAULT_BYD_MAP;
  }
  static String firstInstalledMap(Context context){
-  for(String candidate:new String[]{Policy.LANE_GUIDE,Policy.CLONE,DEFAULT_BYD_MAP,"com.autonavi.amapauto","com.baidu.naviauto","com.baidu.BaiduMap"}){
+  for(String candidate:new String[]{Policy.LANE_GUIDE,Policy.CLONE,DEFAULT_BYD_MAP,"com.autonavi.amapauto",Policy.BAIDU_AUTO,Policy.BAIDU_MAP_AUTO,"com.baidu.BaiduMap"}){
    if(installed(context,candidate))return candidate;
   }
   return null;
@@ -66,8 +66,10 @@ public final class MapBridge {
   String pkg=selected(context);prefs.edit().putString("map_package",pkg).apply();return pkg;
  }
  private static boolean bridged(String pkg){return Policy.CLONE.equals(pkg)||Policy.LANE_GUIDE.equals(pkg);}
+ /** 三轨导航与互联宿主（高德共存、百度车机、手机互联投屏）统一交接主屏所有权，避免与虚拟屏抢占任务。 */
+ private static boolean managedTrack(String pkg){return bridged(pkg)||Policy.BAIDU_AUTO.equals(pkg)||Policy.BAIDU_MAP_AUTO.equals(pkg)||Policy.isProjection(pkg);}
  public static boolean openClone(Context context){
-  String pkg=selected(context);if(!bridged(pkg))return false;
+  String pkg=selected(context);if(!managedTrack(pkg))return false;
   open(context,pkg);return true;
  }
  static boolean startMain(Context context,Intent intent){
@@ -95,10 +97,13 @@ public final class MapBridge {
   return navigateClone(context,home?"home":"company");
  }
  public static boolean navigateClone(Context context,String destination){
-  String pkg=selected(context);if(!bridged(pkg))return false;
+  String pkg=selected(context);if(!managedTrack(pkg))return false;
+  // 互联投屏宿主无通用收藏地点协议，点击回家/去公司时直接切入主屏投屏界面。
+  if(Policy.isProjection(pkg))return open(context,pkg);
   String protocol=Policy.savedProtocol(pkg,destination),uri=Policy.destination(pkg,destination);if(protocol==null&&uri==null)return false;
+  String resolvedUri=uri!=null&&uri.startsWith("baidumap://")&&!uri.contains("&t=")&&!uri.contains("?t=")?uri+(uri.contains("?")?"&t=":"?t=")+System.currentTimeMillis():uri;
   // 车道导航包的 EmptyJumpActivity 冷启动会强制回主屏，直接调真实 MainActivity 协议入口并显式锁包隔离原厂地图。
-  Intent route=protocol!=null?new Intent(Intent.ACTION_VIEW).setClassName(pkg,LANE_MAIN_ACTIVITY).setPackage(pkg).putExtra("protocol_type",protocol):new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).setPackage(pkg);
+  Intent route=protocol!=null?new Intent(Intent.ACTION_VIEW).setClassName(pkg,LANE_MAIN_ACTIVITY).setPackage(pkg).putExtra("protocol_type",protocol):new Intent(Intent.ACTION_VIEW,Uri.parse(resolvedUri)).setPackage(pkg);
   ModernDesktop.openOnMainScreen(context,pkg,()->{
    if(startMain(context,route))return true;
    Toast.makeText(context,"此版地图未能打开收藏地点，请在地图内选择",Toast.LENGTH_LONG).show();

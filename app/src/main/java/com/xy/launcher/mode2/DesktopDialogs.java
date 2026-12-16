@@ -350,8 +350,16 @@ final class DesktopDialogs {
   for(ResolveInfo app:found)labelCache.put(app,app.loadLabel(pm).toString());
   found.sort((a,b)->labelCache.get(a).compareTo(labelCache.get(b)));
   LinkedHashMap<String,String> apps=new LinkedHashMap<>();
+  // 选择桌面地图时按三轨顺序置顶已安装候选：高德共存 / 百度车机 / 手机互联投屏（百度与投屏额外校验存在启动入口）。
   if(map&&installed(pm,Policy.LANE_GUIDE))apps.put(Policy.LANE_GUIDE,appLabel(pm,Policy.LANE_GUIDE)+" · 人工驾驶车道导航");
   if(map&&installed(pm,Policy.CLONE))apps.put(Policy.CLONE,appLabel(pm,Policy.CLONE)+" · 社区版");
+  if(map&&MapBridge.installed(activity,Policy.BAIDU_AUTO))apps.put(Policy.BAIDU_AUTO,appLabel(pm,Policy.BAIDU_AUTO)+" · 百度车道级");
+  if(map&&MapBridge.installed(activity,Policy.BAIDU_MAP_AUTO))apps.put(Policy.BAIDU_MAP_AUTO,appLabel(pm,Policy.BAIDU_MAP_AUTO)+" · 百度车道级");
+  if(map){
+   for(String proj:Policy.PROJECTION_PACKAGES){
+    if(MapBridge.installed(activity,proj))apps.put(proj,appLabel(pm,proj)+" · 手机互联投屏");
+   }
+  }
   for(ResolveInfo app:found){
    String pkg=app.activityInfo.packageName;
    if(pkg.equals(activity.getPackageName())||(!map&&pkg.equals(host.mapPackage())))continue;

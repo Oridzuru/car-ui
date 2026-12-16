@@ -7,9 +7,29 @@ public final class Policy {
  public static boolean tyreAbnormal(int kpa){return kpa>0&&(kpa<210||kpa>280);}
  public static final String CLONE="com.autonavi.amapautoclone";
  public static final String LANE_GUIDE="com.autonavi.laneguide";
+ /** 百度车机地图公版与比亚迪实车常见车机包名。 */
+ public static final String BAIDU_AUTO="com.baidu.naviauto";
+ public static final String BAIDU_MAP_AUTO="com.baidu.mapauto";
+ /** 常见合规手机互联投屏宿主包名（CarLife+/亿连/车连易/Carlink/CarWith）。 */
+ static final String[] PROJECTION_PACKAGES={
+  "com.baidu.carlifevehicle",
+  "net.easyconn",
+  "cn.manstep.phonemirrorBox",
+  "com.carbit.carlink",
+  "com.ucar.connect",
+  "com.byd.carlink"
+ };
  private Policy(){}
  public static boolean modern(String mode){return "modern".equals(mode);}
- public static boolean isMap(String pkg){return LANE_GUIDE.equals(pkg)||CLONE.equals(pkg)||"com.autonavi.amapauto".equals(pkg)||"com.byd.automap".equals(pkg)||"com.baidu.naviauto".equals(pkg)||"com.baidu.BaiduMap".equals(pkg)||"com.tencent.map.navicar".equals(pkg)||"com.tencent.map".equals(pkg);}
+ /** 判断是否为百度系地图（公版车机、实车车机或手机版）。 */
+ public static boolean isBaiduMap(String pkg){return BAIDU_AUTO.equals(pkg)||BAIDU_MAP_AUTO.equals(pkg)||"com.baidu.BaiduMap".equals(pkg);}
+ /** 判断是否为常见合规手机互联投屏宿主。 */
+ public static boolean isProjection(String pkg){
+  if(pkg==null)return false;
+  for(String candidate:PROJECTION_PACKAGES)if(candidate.equals(pkg))return true;
+  return false;
+ }
+ public static boolean isMap(String pkg){return LANE_GUIDE.equals(pkg)||CLONE.equals(pkg)||"com.autonavi.amapauto".equals(pkg)||"com.byd.automap".equals(pkg)||isBaiduMap(pkg)||"com.tencent.map.navicar".equals(pkg)||"com.tencent.map".equals(pkg)||isProjection(pkg);}
  public static String[][] extendOptions(String[][] original){
   List<String[]> options=new ArrayList<>();if(original!=null)Collections.addAll(options,original);
   boolean clone=false,lane=false;
@@ -23,7 +43,7 @@ public final class Policy {
   if(!home&&!company)return null;
   if(CLONE.equals(pkg)||"com.autonavi.amapauto".equals(pkg))return "androidauto://navi2SpecialDest?sourceApplication=com.xy.launcher&dest="+(home?"home":"crop");
   if("com.byd.automap".equals(pkg))return home?"bydautomap://launch_go_home":"bydautomap://launch_go_company";
-  if("com.baidu.naviauto".equals(pkg)||"com.baidu.BaiduMap".equals(pkg))return "baidumap://map/navi/common?addr="+(home?"home":"company")+"&coord_type=bd09ll&src=andr.companyName.appName";
+  if(isBaiduMap(pkg))return "baidumap://map/navi/common?addr="+(home?"home":"company")+"&coord_type=bd09ll&src=andr.companyName.appName";
   return null;
  }
  /** 人工驾驶车道导航 3.0.605.1 已核实的 MainActivity protocolCallProcess 参数。 */

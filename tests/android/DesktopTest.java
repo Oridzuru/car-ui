@@ -1224,4 +1224,157 @@ public class DesktopTest {
   assertEquals("恢复重绑至多单次同步握手",1,resumeHandshakes);
  }
 
+ /** 安装带桌面图标的模拟第三方应用供三轨选择器、桥接与虚拟屏宿主回归使用。 */
+ private void installAppLauncher(String pkg,String label,String activityName){
+  PackageInfo pi=new PackageInfo();pi.packageName=pkg;pi.applicationInfo=new ApplicationInfo();pi.applicationInfo.packageName=pkg;pi.applicationInfo.nonLocalizedLabel=label;
+  org.robolectric.shadows.ShadowPackageManager spm=Shadows.shadowOf(activity.getPackageManager());
+  spm.installPackage(pi);
+  ResolveInfo ri=new ResolveInfo();ri.activityInfo=new ActivityInfo();ri.activityInfo.packageName=pkg;ri.activityInfo.name=activityName;ri.activityInfo.applicationInfo=pi.applicationInfo;
+  spm.addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg),ri);
+  spm.addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),ri);
+ }
+
+ /** 验证三轨白名单防强杀、实车 com.baidu.mapauto 识别、地图选择器三轨置顶排序、音乐列表过滤与原有高德优先级零回归。 */
+ @Test public void threeTrackPolicyAndPickerPinBaiduAndProjectionWithoutBreakingLegacy() throws Exception {
+  assertTrue(Policy.isBaiduMap(Policy.BAIDU_AUTO)&&Policy.isBaiduMap(Policy.BAIDU_MAP_AUTO)&&Policy.isBaiduMap("com.baidu.BaiduMap"));
+  assertTrue(Policy.isMap(Policy.BAIDU_MAP_AUTO)&&Policy.isMap("com.baidu.carlifevehicle")&&Policy.isMap("net.easyconn")&&Policy.isMap("cn.manstep.phonemirrorBox")&&Policy.isMap("com.byd.carlink"));
+  assertTrue(Policy.isProjection("com.baidu.carlifevehicle")&&Policy.isProjection("net.easyconn")&&!Policy.isProjection(Policy.BAIDU_MAP_AUTO)&&!Policy.isProjection(null));
+  assertEquals("baidumap://map/navi/common?addr=home&coord_type=bd09ll&src=andr.companyName.appName",Policy.destination(Policy.BAIDU_MAP_AUTO,"home"));
+  assertEquals("baidumap://map/navi/common?addr=company&coord_type=bd09ll&src=andr.companyName.appName",Policy.destination(Policy.BAIDU_MAP_AUTO,"company"));
+  assertEquals("老桌面选项扩展必须维持 3 项零回归",3,Policy.extendOptions(new String[][]{{"com.byd.automap","BYD"}}).length);
+
+  // 仅安装实车百度包时 firstInstalledMap 自动回退至 com.baidu.mapauto；安装高德共存后高德仍保持高优先。
+  installAppLauncher(Policy.BAIDU_MAP_AUTO,"百度地图车机版","com.baidu.mapauto.MainActivity");
+  assertEquals(Policy.BAIDU_MAP_AUTO,MapBridge.firstInstalledMap(activity));
+  installCloneLauncher();
+  assertEquals("高德共存优先级不可被百度覆盖",Policy.CLONE,MapBridge.firstInstalledMap(activity));
+
+  installLaneLauncher();
+  installAppLauncher(Policy.BAIDU_AUTO,"百度公版","com.baidu.naviauto.NaviAutoActivity");
+  installAppLauncher("com.baidu.carlifevehicle","百度CarLife+","com.baidu.carlifevehicle.CarlifeActivity");
+  // 安装无启动入口的后台投屏服务包，确认选择器不会错误置顶不可启动包。
+  PackageInfo headless=new PackageInfo();headless.packageName="com.byd.carlink";headless.applicationInfo=new ApplicationInfo();headless.applicationInfo.packageName=headless.packageName;headless.applicationInfo.nonLocalizedLabel="无入口互联服务";
+  Shadows.shadowOf(activity.getPackageManager()).installPackage(headless);
+  installAppLauncher("example.zmusic","普通音乐","example.zmusic.Main");
+
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();
+  desktop().pickApplication(true);
+  ListView list=ShadowAlertDialog.getLatestAlertDialog().getListView();
+  java.util.List<String> items=new java.util.ArrayList<>();
+  for(int i=0;i<list.getAdapter().getCount();i++)items.add(list.getAdapter().getItem(i).toString());
+  assertTrue("车道导航置顶第 1",items.get(0).contains(Policy.LANE_GUIDE));
+  assertTrue("高德社区版置顶第 2",items.get(1).contains(Policy.CLONE));
+  assertTrue("百度公版标注百度车道级",items.get(2).contains("百度车道级")&&items.get(2).contains(Policy.BAIDU_AUTO));
+  assertTrue("实车百度包标注百度车道级",items.get(3).contains("百度车道级")&&items.get(3).contains(Policy.BAIDU_MAP_AUTO));
+  assertTrue("手机互联宿主标注手机互联投屏",items.get(4).contains("手机互联投屏")&&items.get(4).contains("com.baidu.carlifevehicle"));
+  for(String row:items)assertFalse("无启动入口的后台包不得被置顶",row.contains("com.byd.carlink"));
+
+  // 音乐应用选择器应自动排除百度实车包与投屏宿主。
+  desktop().pickMusicApplication();
+  ListView musicList=ShadowAlertDialog.getLatestAlertDialog().getListView();
+  for(int i=0;i<musicList.getAdapter().getCount();i++){
+   String row=musicList.getAdapter().getItem(i).toString();
+   assertFalse("百度实车地图不应混入音乐列表",row.contains("百度地图车机版"));
+   assertFalse("投屏宿主不应混入音乐列表",row.contains("百度CarLife+"));
+  }
+ }
+
+ /** 验证实车百度包 com.baidu.mapauto 的主屏桥接、防去重时间戳导航 URI，以及虚拟屏内百度专属失败 Toast。 */
+ @Test @Config(shadows={ReadySurface.class,ResizeDisplay.class}) public void baiduMapAutoBridgesMainScreenAndShowsBaiduFailureToast() throws Exception {
+  installAppLauncher(Policy.BAIDU_MAP_AUTO,"百度地图车机版","com.baidu.mapauto.MainActivity");
+  activity.getSharedPreferences("launcher_prefs",0).edit().putString("map_app_package",Policy.BAIDU_MAP_AUTO).commit();
+
+  assertTrue(MapBridge.openClone(activity));
+  drainExternalOpen();
+  org.robolectric.shadows.ShadowActivity.IntentForResult openLaunch=Shadows.shadowOf(activity).getNextStartedActivityForResult();
+  assertNotNull("实车百度地图原桌面入口应经主屏交接打开",openLaunch);
+  assertEquals(Policy.BAIDU_MAP_AUTO,openLaunch.intent.getPackage());
+  assertEquals(0,openLaunch.options.getInt("android.activity.launchDisplayId",-1));
+
+  assertTrue(MapBridge.navigateClone(activity,"home"));
+  drainExternalOpen();
+  org.robolectric.shadows.ShadowActivity.IntentForResult navLaunch=Shadows.shadowOf(activity).getNextStartedActivityForResult();
+  assertNotNull("实车百度地图方向盘回家应发送 baidumap URI 到主屏",navLaunch);
+  assertEquals(Policy.BAIDU_MAP_AUTO,navLaunch.intent.getPackage());
+  assertTrue("百度主屏 URI 应自动带时间戳防去重",navLaunch.intent.getDataString().startsWith("baidumap://map/navi/common?addr=home")&&navLaunch.intent.getDataString().contains("&t="));
+  assertEquals(0,navLaunch.options.getInt("android.activity.launchDisplayId",-1));
+
+  AppHost host=densityHost(false);
+  try{
+   host.select(Policy.BAIDU_MAP_AUTO);finishLaunchWorker(host);assertTrue(host.isStarted());
+   o.na.result="Error: failed";
+   host.navigate(Policy.destination(Policy.BAIDU_MAP_AUTO,"home"));
+   finishLaunchWorker(host);
+   assertEquals("未能打开收藏地点，请在百度地图内设置回家/公司",org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+  }finally{o.na.result="Status: ok";releaseDensityHost(host);}
+ }
+
+ /** 验证 320dpi 下手机互联投屏宿主强制使用原始 DPI、离屏跳过 hibernateSurface 防断流，切回高德恢复原有密度逻辑。 */
+ @Test @Config(qualifiers="xhdpi",shadows={ReadySurface.class,ResizeDisplay.class}) public void projectionHostForces320DpiAndSkipsHibernate() throws Exception {
+  String proj="net.easyconn";
+  installAppLauncher(proj,"亿连驾驶助手","net.easyconn.WelcomeActivity");
+  installCloneLauncher();
+
+  AppHost host=densityHost(false);
+  try{
+   int deviceDpi=activity.getResources().getDisplayMetrics().densityDpi;
+   assertEquals(320,deviceDpi);
+   host.setUiScale(0.85f);
+   host.select(proj);finishLaunchWorker(host);assertTrue(host.isStarted());
+   assertEquals("投屏宿主必须直接使用设备原始 320dpi",320,(int)(Integer)field(host,"dpi"));
+   host.setActive(false);
+   host.hibernateSurface();
+   Shadows.shadowOf(Looper.getMainLooper()).idle();
+   assertFalse("投屏宿主离屏不得进入断 Surface 休眠防断流",(Boolean)field(host,"hibernated"));
+   assertNotNull("投屏宿主离屏必须保持 Surface 绑定",field(host,"boundSurface"));
+   host.setActive(true);
+   host.select(Policy.CLONE);finishLaunchWorker(host);
+   assertEquals("切回高德共存应恢复原有 240 上限与 85% 缩放密度",Policy.displayDensity(deviceDpi,0.85f),(int)(Integer)field(host,"dpi"));
+  }finally{releaseDensityHost(host);}
+ }
+
+ /** 验证第二桌面投屏宿主快捷条友好保护、原桌面快捷键经 mapHost 交接主屏，以及返回桌面后虚拟屏任务回收。 */
+ @Test @Config(qualifiers="w960dp-h540dp-xhdpi",shadows=ReadySurface.class) public void projectionHostProtectsShortcutBarAndReclaimsAfterFullscreen() throws Exception {
+  String proj="net.easyconn";
+  installAppLauncher(proj,"亿连驾驶助手","net.easyconn.WelcomeActivity");
+  activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putString("map_package",proj).commit();
+  activity.getSharedPreferences("launcher_prefs",0).edit().putString("map_app_package",proj).commit();
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  View content=activity.findViewById(android.R.id.content);
+  content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+  content.layout(0,0,1920,1080);
+  AppHost mapHost=(AppHost)field(desktop(),"mapHost");
+  SurfaceView mapSurface=(SurfaceView)mapHost.getChildAt(0);
+  ReadySurface mapShadow=org.robolectric.shadow.api.Shadow.extract(mapSurface);
+  try{
+   mapHost.surfaceCreated(mapSurface.getHolder());
+   finishLaunchWorker(mapHost);
+   assertTrue("投屏宿主应在第二桌面虚拟屏启动",mapHost.isStarted());
+   int displayId=mapHost.displayId();
+   o.na.commands.clear();
+
+   button("回家").performClick();
+   assertEquals("互联投屏请在手机或投屏内发起导航",org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+   assertTrue("投屏宿主点击回家不应向 ADB 发送无效导航指令",o.na.commands.isEmpty());
+
+   assertTrue("原桌面快捷键对投屏宿主应经 mapHost 交接拉起主屏投屏入口",MapBridge.navigateClone(activity,"home"));
+   finishLaunchWorker(mapHost);
+   org.robolectric.shadows.ShadowActivity.IntentForResult projLaunch=Shadows.shadowOf(activity).getNextStartedActivityForResult();
+   assertNotNull(projLaunch);
+   assertEquals(proj,projLaunch.intent.getPackage());
+   assertEquals(0,projLaunch.options.getInt("android.activity.launchDisplayId",-1));
+
+   // 模拟主屏使用后返回第二桌面，确认虚拟屏重新回收投屏任务。
+   o.na.commands.clear();
+   ModernDesktop.stopped(activity);
+   ModernDesktop.resumed(activity);
+   finishLaunchWorker(mapHost);
+   assertTrue("返回桌面后投屏宿主应重新回收至原虚拟屏",mapHost.isStarted());
+   assertFalse("返回桌面后应发出重新拉起命令",o.na.commands.isEmpty());
+   assertTrue("回收命令必须指向原虚拟显示区与投屏包",o.na.commands.get(o.na.commands.size()-1).contains("--display "+displayId)&&o.na.commands.get(o.na.commands.size()-1).contains(proj));
+  }finally{
+   if(mapShadow!=null){mapShadow.surface.release();mapShadow.texture.release();}
+  }
+ }
+
 }

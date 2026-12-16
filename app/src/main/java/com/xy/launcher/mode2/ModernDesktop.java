@@ -965,7 +965,7 @@ public final class ModernDesktop {
    return;
   }
   String uri=Policy.destination(mapPackage,place);
-  if(uri==null){Toast.makeText(activity,"此地图未适配收藏地点，请在地图内操作",Toast.LENGTH_LONG).show();return;}
+  if(uri==null){Toast.makeText(activity,Policy.isProjection(mapPackage)?"互联投屏请在手机或投屏内发起导航":"此地图未适配收藏地点，请在地图内操作",Toast.LENGTH_LONG).show();return;}
   lastNavTime=now;lastNavPlace=place;
   Toast.makeText(activity,"home".equals(place)?"正在导航回家…":"正在导航去公司…",Toast.LENGTH_SHORT).show();
   mapHost.navigate(uri);

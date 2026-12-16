@@ -149,9 +149,9 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
   }
  }
 
- /** 离屏停放满 30 秒前先异步 PixelCopy 截帧盖住，无论截帧成功与否均保底 setSurface(null) 降载 GPU，永不 release() 虚拟屏。 */
+ /** 离屏停放满 30 秒前先异步 PixelCopy 截帧盖住，无论截帧成功与否均保底 setSurface(null) 降载 GPU，永不 release() 虚拟屏；投屏宿主跳过断 Surface 防止视频流掉线。 */
  void hibernateSurface(){
-  if(closed||active||hibernated||display==null||!state.started())return;
+  if(closed||active||hibernated||display==null||!state.started()||Policy.isProjection(target))return;
   Surface s=surface.getHolder().getSurface();
   if(s==null||!s.isValid()||surface.getWidth()<100||surface.getHeight()<100)return;
   final int token=++hibernateToken;
@@ -297,7 +297,9 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  private void ensureDisplay(){
   Surface currentSurface=surface.getHolder().getSurface();
   if(closed||!active||displayReleased||hibernated||state.fullscreen()||surface.getWidth()<100||surface.getHeight()<100||currentSurface==null||!currentSurface.isValid())return;
-  int nextWidth=surface.getWidth(),nextHeight=surface.getHeight(),nextDpi=Policy.displayDensity(getResources().getDisplayMetrics().densityDpi,uiScale);
+  // 互联投屏宿主对缩放密度敏感，直接使用设备原始 DPI（绕过 240 上限与缩放）避免视频流重缩放模糊或黑边。
+  int deviceDpi=getResources().getDisplayMetrics().densityDpi;
+  int nextWidth=surface.getWidth(),nextHeight=surface.getHeight(),nextDpi=Policy.isProjection(target)?deviceDpi:Policy.displayDensity(deviceDpi,uiScale);
   if(display!=null){
    try{
     if(!resizing&&(width!=nextWidth||height!=nextHeight||dpi!=nextDpi)){cancelGesture();display.resize(nextWidth,nextHeight,nextDpi);width=nextWidth;height=nextHeight;dpi=nextDpi;resizeFailed=false;}
@@ -412,7 +414,7 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
     String payload=protocol!=null?" --es protocol_type "+Policy.quote(protocol):" -d "+Policy.quote(resolvedUri);
     String result=o.na.execAdbCmd("am start-activity -W --display "+id+" -a android.intent.action.VIEW"+payload+endpoint,7000);
     if(result==null||(!result.contains("Status: ok")&&!result.contains("Warning: Activity not started")))throw new IllegalStateException(result==null?"ADB 无响应":brief(result));
-   }catch(Throwable error){main.post(()->{if(state.current(ticket))Toast.makeText(activity,"地图未能打开收藏地点，请在高德内设置回家/公司",Toast.LENGTH_LONG).show();});Log.w("ZhuiMode2","saved destination",error);}
+   }catch(Throwable error){String tip=Policy.isBaiduMap(pkg)?"未能打开收藏地点，请在百度地图内设置回家/公司":"地图未能打开收藏地点，请在高德内设置回家/公司";main.post(()->{if(state.current(ticket))Toast.makeText(activity,tip,Toast.LENGTH_LONG).show();});Log.w("ZhuiMode2","saved destination",error);}
   });
  }
  private static IBinder lookupInjector(){
