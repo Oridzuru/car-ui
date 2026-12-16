@@ -59,6 +59,7 @@ EXPECTED_CHANGED_SMALI = (
     'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali',
     road_lane.PRESENTER,
+    road_lane.NAVIGATION,
     road_lane.LISTENER,
     'smali_classes10/spi/h70.smali',
     'smali_classes15/com/byd/automap/application/AutoApplication.smali',
@@ -1841,6 +1842,7 @@ def _patch_lane_defaults(text: str) -> str:
 
 _PATCHERS = {
     road_lane.PRESENTER: road_lane.patch_presenter,
+    road_lane.NAVIGATION: road_lane.patch_navigation,
     road_lane.LISTENER: road_lane.patch_listener,
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali': _patch_map_func_two,
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo$c.smali': _patch_map_func_two_callback,

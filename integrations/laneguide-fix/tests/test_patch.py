@@ -630,9 +630,16 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         for field in ('->laneOpen:', '->backLane:', '->frontLane:', 'LaneControl;->c:Z',
                       '->getPreviewMode()Z', '->isLongPreviewMode()Z', road_lane.VIEW + '->show('):
             self.assertIn(field, bridge)
-        for method in ('onDestroyView', 'onStop', 'onNaviStop', 'onHideNaviLaneInfo', 'showPreview'):
+        for method in ('onDestroyView', 'onStop', 'onNaviStop', 'onHideNaviLaneInfo'):
             body = presenter.split('.method public ' + method + '(', 1)[1].split('.end method', 1)[0]
             self.assertIn(road_lane.HIDE, body)
+        preview = presenter.split('.method public showPreview()V', 1)[1].split('.end method', 1)[0]
+        self.assertIn(road_lane.VIEW + '->pause(', preview)
+        self.assertNotIn(road_lane.HIDE, preview)
+        concrete = (roundtrip_root / road_lane.NAVIGATION).read_text(encoding='utf-8')
+        self.assertIn(road_lane.HIDE, concrete.split('.method public onStop()V', 1)[1].split('.end method', 1)[0])
+        self.assertIn('->allowEnterLane()Z', presenter)
+        self.assertIn('->isShowingCrossImage()Z', presenter)
         self.assertIn(road_lane.VIEW + '->progress(Ljava/lang/Object;IJZ)V', presenter)
         handoff = listener.split('.method public enterLaneChanged(Z)V', 1)[1].split('.end method', 1)[0]
         self.assertIn('->setEnterLane(Z)V', handoff)

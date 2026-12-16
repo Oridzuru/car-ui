@@ -76,6 +76,13 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         view.postDelayed(view, STALE_MS);
     }
 
+    public static void pause(Object presenter) {
+        RoadLaneView view = active.get();
+        if (view != null && view.owner.get() == presenter && Looper.myLooper() == Looper.getMainLooper()) {
+            view.setVisibility(INVISIBLE);
+        }
+    }
+
     public static void hide(Object presenter) {
         RoadLaneView view = active.get();
         if (view == null || view.owner.get() != presenter) return;
@@ -157,7 +164,7 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         removeCallbacks(this);
         host.removeOnLayoutChangeListener(this);
         host.getOverlay().remove(this);
-        Log.i(TAG, "hidden");
+        if (drawn) Log.i(TAG, "hidden");
     }
 
     private boolean drawn;
@@ -232,6 +239,11 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
             c.skew(center * (near - far) / 212, 0);
             c.scale(Math.min(1, near * 2 / n / 116f), 1);
             if (!Double.isNaN(lane)) c.scale(.78f, .68f);
+            // A shared turn lane retains the other permitted turn in a muted colour.
+            if (lanes.selected[i] && lanes.available[i] != lanes.directions[i]) {
+                paint.setColor(0xff417778);
+                arrow(c, lanes.available[i]);
+            }
             paint.setColor(lanes.selected[i] ? Color.WHITE : 0xff92a7b7);
             arrow(c, lanes.directions[i]);
             c.restore();

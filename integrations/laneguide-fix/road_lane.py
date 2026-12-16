@@ -3,10 +3,12 @@ from pathlib import Path
 import re
 
 PRESENTER = 'smali_classes10/com/autosdk/drive/navi/presenter/BaseNaviPresenter.smali'
+NAVIGATION = 'smali_classes10/com/autosdk/drive/navi/presenter/NaviPresenter.smali'
 LISTENER = 'smali_classes10/spi/en0.smali'
 ROAD_DEX = 'classes18.dex'
 VIEW = 'Lcom/autonavi/portable/RoadLaneView;'
 BASE = 'Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;'
+NAV = 'Lcom/autosdk/drive/navi/presenter/NaviPresenter;'
 HIDE = f'invoke-static {{p0}}, {VIEW}->hide(Ljava/lang/Object;)V'
 
 
@@ -42,14 +44,6 @@ SHOW = f"""    .locals 4
     if-nez v0, :cond_return
 
     :cond_sd
-    const-string v3, "preview"
-
-    invoke-virtual {{p0}}, {BASE}->isLongPreviewMode()Z
-
-    move-result v0
-
-    if-nez v0, :cond_return
-
     const-string v3, "preference"
 
     new-instance v0, Lcom/autosdk/common/storage/MapSharePreference;
@@ -82,9 +76,17 @@ SHOW = f"""    .locals 4
 
     iget-object v2, p1, Lcom/autonavi/gbl/guide/model/LaneInfo;->frontLane:Ljava/util/ArrayList;
 
+    invoke-virtual {{p0}}, {BASE}->isLongPreviewMode()Z
+
+    move-result v3
+
+    if-nez v3, :cond_mask
+
     invoke-virtual {{p0}}, {BASE}->getPreviewMode()Z
 
     move-result v3
+
+    :cond_mask
 
     invoke-static {{p0, v0, v1, v2, v3}}, {VIEW}->show(Ljava/lang/Object;Landroid/view/View;Ljava/util/List;Ljava/util/List;Z)V
 
@@ -113,11 +115,14 @@ def patch_presenter(text: str) -> str:
         if not match or f'"{marker}"' not in match[1] or '"com.autosdk.sr.SDSRUtils"' not in match[1]:
             raise RuntimeError(f'Unexpected SD reflection bridge: {method}')
         text = _replace(text, match[1], body)
-    for method in ('onHideNaviLaneInfo', 'onDestroyView', 'onStop', 'onNaviStop', 'showPreview'):
-        match = re.search(rf'^\.method public {method}\([^\n]*\)V\n    \.locals \d+\n', text, re.M)
+    for method in ('onHideNaviLaneInfo', 'onDestroyView', 'onStop', 'onNaviStop', 'showPreview', 'onShowCrossImage'):
+        match = re.search(rf'^\.method public (?:declared-synchronized )?{method}\([^\n]*\)V\n    \.locals \d+\n', text, re.M)
         if not match:
             raise RuntimeError(f'Missing navigation lifecycle method: {method}')
-        text = _replace(text, match[0], f'{match[0]}\n    {HIDE}\n')
+        hook = HIDE
+        if method in ('showPreview', 'onShowCrossImage'):
+            hook = f'invoke-static {{p0}}, {VIEW}->pause(Ljava/lang/Object;)V'
+        text = _replace(text, match[0], f'{match[0]}\n    {hook}\n')
     anchor = '    iget v6, v6, Lcom/autonavi/gbl/guide/model/TimeAndDist;->dist:I\n\n    int-to-long v13, v6'
     # The first callback often precedes the end of the route preview. v13..v15
     # are overwritten immediately below. A reroute request alone (e.g. traffic
@@ -132,15 +137,51 @@ def patch_presenter(text: str) -> str:
 
     iget-wide v13, v13, Lcom/autonavi/gbl/guide/model/NaviInfo;->pathID:J
 
+    instance-of v15, v0, {NAV}
+
+    if-eqz v15, :cond_sd_preview
+
+    move-object v15, v0
+
+    check-cast v15, {NAV}
+
+    invoke-virtual {{v15}}, {NAV}->allowEnterLane()Z
+
+    move-result v15
+
+    xor-int/lit8 v15, v15, 0x1
+
+    if-nez v15, :cond_sd_update
+
+    iget-object v15, v0, {BASE}->crossImageController:Lcom/autosdk/drive/navi/presenter/CrossImageController;
+
+    if-eqz v15, :cond_sd_preview
+
+    invoke-virtual {{v0}}, {BASE}->isShowingCrossImage()Z
+
+    move-result v15
+
+    goto :goto_sd_update
+
+    :cond_sd_preview
     invoke-virtual {{v0}}, {BASE}->getPreviewMode()Z
 
     move-result v15
+
+    :cond_sd_update
+    :goto_sd_update
 
     invoke-static {{v0, v6, v13, v14, v15}}, {VIEW}->progress(Ljava/lang/Object;IJZ)V
 
     :cond_no_guidance
     int-to-long v13, v6"""
     return _replace(text, anchor, anchor.replace('    int-to-long v13, v6', update))
+
+
+def patch_navigation(text: str) -> str:
+    # The concrete navigation presenter overrides onStop without calling super.
+    anchor = '.method public onStop()V\n    .locals 4\n\n    const/4 v0, 0x0'
+    return _replace(text, anchor, anchor.replace('    const/4', f'    {HIDE}\n\n    const/4'))
 
 
 def patch_listener(text: str) -> str:

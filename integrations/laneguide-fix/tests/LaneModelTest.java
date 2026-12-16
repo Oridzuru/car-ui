@@ -30,6 +30,7 @@ public class LaneModelTest {
         assert empty.count() == 4 && empty.directions[3] == 0 && !empty.selected[3];
         LaneModel turn = LaneModel.read(asList(2, 0, 4), asList(255, 255, 3));
         assert turn.directions[0] == (LaneModel.LEFT | LaneModel.STRAIGHT);
+        assert turn.available[2] == (LaneModel.RIGHT | LaneModel.STRAIGHT);
         assert turn.directions[2] == LaneModel.RIGHT && turn.label.equals("最右侧");
         assert LaneModel.read(five, asList(0,255,0,255,255)).label.equals("推荐 2 条");
         assert LaneModel.read(five, five).label.equals("全部车道");
