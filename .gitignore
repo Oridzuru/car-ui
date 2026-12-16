@@ -22,3 +22,5 @@ __pycache__/
 # Device-only probes and machine-local initialization snapshot.
 /tests/device/
 /docs/reviews/git-state.json
+/byd-display-audit/
+/byd-display-handoff-*
