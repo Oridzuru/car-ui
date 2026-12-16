@@ -1,10 +1,10 @@
 package com.autonavi.portable;
 
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Looper;
@@ -16,7 +16,7 @@ import android.view.ViewGroup;
 import java.lang.ref.WeakReference;
 import java.util.List;
 
-/** Non-interactive inset owned by the foreground guidance page, never an Android system overlay. */
+/** 仅附着在导航页面上的非交互引导卡。 */
 public final class RoadLaneView extends View implements Runnable, View.OnLayoutChangeListener {
     private static final String TAG = "RoadLaneView";
     private static final int STALE_MS = 8000;
@@ -26,21 +26,34 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
     private final LaneModel lanes;
     private final EmulatorReplay replay;
     private double lane = Double.NaN, previousLane = Double.NaN;
-    private int lastNumber;
-    private String title = "推荐车道";
-    private String recommendation;
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path path = new Path();
-    private final RectF panel = new RectF(0, 0, 600, 284);
-    private final Shader asphalt = gradient(0xff253c50, 0xff3a5267);
-    private final Shader guide = gradient(0xff177a77, 0xff00b887);
-    private long updated = SystemClock.uptimeMillis();
+    private static final int CHANGE_MS = 650;
+    private static final float HORIZON = 72, DEPTH = 284 - HORIZON;
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final Path clip = new Path(), road = new Path(), selected = new Path();
+    private final Path[] mainArrows, otherArrows;
+    private final float near, far;
+    private final Shader panel = vertical(0, 284, 0xff203754, 0xff12273f, 0xff0c1a30, 0xff091526);
+    private final Shader rim = vertical(0, 58, 0x75cff0ff, 0x00b9dbff);
+    private final Shader asphalt = vertical(72, 284, 0xff1a324d, 0xff314c69, 0xff455e79);
+    private final Shader guide = vertical(72, 284, 0xff104b59, 0xff008374, 0xff00b38c);
+    private final Shader mist = vertical(64, 136, 0xff172c46, 0xff172c46, 0xf0172c46, 0x98172c46, 0x43172c46, 0x11172c46, 0x00172c46);
+    private final Shader horizon = new RadialGradient(300, 76, 262, 0x383681c5, 0x003681c5, Shader.TileMode.CLAMP);
+    private final Shader arrowLight = vertical(-50, 48, 0xffffffff, 0xffedfffa);
+    private final String shownLog;
+    private final Header guidance, changing;
+    private final Header[] replayHeaders;
+    private final Vehicle vehicle;
+    private long updated = SystemClock.uptimeMillis(), changeStart;
     private int remaining = -1;
     private long pathId;
     private float from, target;
+    private final Runnable nextFrame = this::invalidate;
+    private boolean drawn;
+    private int lastNumber;
 
-    private static Shader gradient(int top, int bottom) {
-        return new LinearGradient(0, 72, 0, 284, top, bottom, Shader.TileMode.CLAMP);
+    private static Shader vertical(float top, float bottom, int... colors) {
+        return new LinearGradient(0, top, 0, bottom, colors, null, Shader.TileMode.CLAMP);
     }
 
     private RoadLaneView(Object presenter, ViewGroup host, LaneModel model) {
@@ -49,8 +62,76 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         this.host = host;
         lanes = model;
         replay = EmulatorReplay.open(host.getContext());
-        recommendation = model.label;
+        int n = lanes.count();
+        shownLog = "shown lanes=" + n + " recommended=" + lanes.recommended;
+        text.setFakeBoldText(true);
+        guidance = new Header("推荐车道", lanes.label, 28, 26);
+        // 普通车机不构建车模、模拟标签及其着色器。
+        if (replay == null) {
+            vehicle = null;
+            changing = null;
+            replayHeaders = null;
+        } else {
+            vehicle = new Vehicle();
+            String label = lanes.label.startsWith("推荐") ? lanes.label : "推荐 " + lanes.label;
+            changing = new Header("模拟定位 · 变道中", label, 24, 23);
+            replayHeaders = new Header[n + 1];
+            replayHeaders[0] = changing;
+            for (int i = 1; i <= n; i++) {
+                replayHeaders[i] = new Header("模拟定位 · 左起第 " + i + " 道", label, 24, 23);
+                replayHeaders[i].log = "replay lane=" + i + " count=" + n;
+            }
+        }
+        clip.addRoundRect(new RectF(0, 0, 600, 284), 18, 18, Path.Direction.CW);
+        near = Math.min(280, n * 82);
+        far = near * .43f;
+        strip(road, -1, 1);
+        mainArrows = new Path[n];
+        otherArrows = new Path[n];
+        for (int i = 0; i < n; i++) {
+            if (lanes.selected[i]) strip(selected, boundary(i), boundary(i+1));
+            mainArrows[i] = arrow(lanes.directions[i], lanes.available[i]);
+            otherArrows[i] = arrow(lanes.available[i] & ~lanes.directions[i], lanes.available[i]);
+        }
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    // 同一组回调只测量一次。两侧均留内边距，长文案按可用宽度等比缩小。
+    private final class Header {
+        final String title, label;
+        String log;
+        final float titleSize, labelSize, titleEnd, labelStart, titleY, labelY;
+
+        Header(String title, String label, float left, float right) {
+            this.title = title;
+            this.label = label;
+            text.setTextSize(left);
+            float a = text.measureText(title);
+            text.setTextSize(right);
+            float b = text.measureText(label);
+            float scale = Math.min(1, 476 / (a + b));
+            titleSize = left * scale;
+            labelSize = right * scale;
+            titleEnd = 58 + a * scale;
+            labelStart = 550 - b * scale;
+            text.setTextSize(titleSize);
+            titleY = 37 - (text.ascent() + text.descent()) / 2;
+            text.setTextSize(labelSize);
+            labelY = 37 - (text.ascent() + text.descent()) / 2;
+        }
+
+        void draw(Canvas c) {
+            paint.setColor(0x283e86d6);
+            c.drawRoundRect(18, 13, titleEnd, 61, 24, 24, paint);
+            paint.setColor(0x2e0ddbae);
+            c.drawRoundRect(labelStart, 13, 582, 61, 24, 24, paint);
+            text.setTextSize(titleSize);
+            text.setColor(0xfff2f9ff);
+            c.drawText(title, 38, titleY, text);
+            text.setTextSize(labelSize);
+            text.setColor(0xff68ffcf);
+            c.drawText(label, labelStart + 16, labelY, text);
+        }
     }
 
     public static void show(Object presenter, View root, List<?> back, List<?> front, boolean preview) {
@@ -79,6 +160,7 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
     public static void pause(Object presenter) {
         RoadLaneView view = active.get();
         if (view != null && view.owner.get() == presenter && Looper.myLooper() == Looper.getMainLooper()) {
+            view.removeCallbacks(view.nextFrame);
             view.setVisibility(INVISIBLE);
         }
     }
@@ -95,7 +177,7 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         return view != null && view.owner.get() == presenter;
     }
 
-    /** Move the markings only between two measured navigation distances. */
+    /** 仅根据连续两次实测距离移动标线。 */
     public static void progress(Object presenter, int metres, long pathId, boolean preview) {
         RoadLaneView view = active.get();
         if (view == null || view.owner.get() != presenter || Looper.myLooper() != Looper.getMainLooper()) return;
@@ -107,37 +189,55 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         view.pathId = pathId;
         int delta = view.remaining - metres;
         long now = SystemClock.uptimeMillis();
+        double lastLane = view.lane;
         if (view.replay != null) view.sampleLane(now);
         view.from = view.offset(now) % 24;
         view.target = view.from + (delta > 0 && delta < 80 ? delta : 0);
         view.remaining = metres;
         view.updated = now;
-        view.invalidate();
-    }
-
-    private void sampleLane(long now) {
-        previousLane = currentLane(now);
-        lane = replay.sample(lanes.count());
-        if (Double.isNaN(previousLane)) previousLane = lane;
-        int number = LaneProjection.number(lane);
-        if (Double.isNaN(lane)) {
-            title = "推荐车道";
-            recommendation = lanes.label;
-        } else {
-            title = number == 0 ? "模拟定位 · 变道中" : "模拟定位 · 左起第 " + number + " 道";
-            recommendation = "推荐 " + lanes.label;
+        if (!preview && (view.target != view.from || Double.compare(lastLane, view.lane) != 0)) {
+            view.invalidate();
         }
     }
 
+    private void sampleLane(long now) {
+        double next = replay.sample(lanes.count());
+        // 过滤投影浮点抖动，重复样本不重启正在进行的插值。
+        if (Double.compare(next, lane) == 0 || Math.abs(next - lane) < .005) return;
+        double current = currentLane(now);
+        lane = next;
+        previousLane = Double.isNaN(current) ? next : current;
+        changeStart = now;
+    }
+
+    private float fraction(long now) {
+        return Math.min(1f, (now - changeStart) / (float) CHANGE_MS);
+    }
+
     private double currentLane(long now) {
-        return previousLane + (lane - previousLane) * Math.min(1, (now - updated) / 650.0);
+        float t = fraction(now);
+        return previousLane + (lane - previousLane) * (t * t * (3 - 2 * t));
+    }
+
+    private boolean moving(long now) {
+        return !Double.isNaN(lane) && previousLane != lane && now - changeStart < CHANGE_MS;
+    }
+
+    private int frameDelay(long now) {
+        if (moving(now)) return 33;
+        return from != target && now - updated < 1000 ? 66 : 0;
+    }
+
+    private Header header(long now) {
+        if (Double.isNaN(lane)) return guidance;
+        return moving(now) ? changing : replayHeaders[LaneProjection.number(lane)];
     }
 
     private float offset(long now) {
         return from + (target - from) * Math.min(1, (now - updated) / 1000f);
     }
 
-    // Leave the original turn card, toll notice, map marker and bottom controls clear.
+    // 避让原始转向卡、收费提示、地图标记和底部控件。
     private boolean place() {
         int w = host.getWidth(), h = host.getHeight();
         if (w < h * 1.35f || h < 320) return false;
@@ -161,159 +261,423 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
     private void remove() {
         if (active.get() != this) return;
         active.clear();
+        removeCallbacks(nextFrame);
         removeCallbacks(this);
         host.removeOnLayoutChangeListener(this);
         host.getOverlay().remove(this);
         if (drawn) Log.i(TAG, "hidden");
     }
 
-    private boolean drawn;
-    @Override protected void onDraw(Canvas c) {
-        if (!drawn) {
-            Log.i(TAG, "shown lanes=" + lanes.count() + " recommended=" + lanes.recommended);
-            drawn = true;
-        }
-        int number = LaneProjection.number(lane);
-        if (number != lastNumber && number > 0) {
-            Log.i(TAG, "replay lane=" + number + " count=" + lanes.count());
-        }
-        lastNumber = number;
-        c.save();
-        c.scale(getWidth() / 600f, getHeight() / 284f);
-        path.reset();
-        path.addRoundRect(panel, 18, 18, Path.Direction.CW);
-        c.clipPath(path);
-        c.drawColor(0xff14212e);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setTextSize(Double.isNaN(lane) ? 30 : 26);
-        paint.setFakeBoldText(true);
-        paint.setColor(Color.WHITE);
-        c.drawText(title, 24, 47, paint);
-        paint.setColor(0xff56f3c0);
-        paint.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(recommendation, 576, 47, paint);
-        paint.setTextAlign(Paint.Align.LEFT);
-        paint.setFakeBoldText(false);
+    private float boundary(int i) {
+        return -1 + 2f * i / lanes.count();
+    }
 
-        long now = SystemClock.uptimeMillis();
-        float phase = offset(now) / 24;
-        float near = Math.min(272, lanes.count() * 68), far = near * .37f;
-        int n = lanes.count();
-        for (int i = 0; i < n; i++) {
-            float l = -1 + 2f * i / n, r = -1 + 2f * (i + 1) / n;
-            path.rewind();
-            path.moveTo(300 + far * l, 72);
-            path.lineTo(300 + far * r, 72);
-            path.lineTo(300 + near * r, 284);
-            path.lineTo(300 + near * l, 284);
-            path.close();
-            paint.setShader(lanes.selected[i] ? guide : asphalt);
-            c.drawPath(path, paint);
-        }
+    private void strip(Path p, float left, float right) {
+        p.moveTo(300 + far * left, HORIZON);
+        p.lineTo(300 + far * right, HORIZON);
+        p.lineTo(300 + near * right, 284);
+        p.lineTo(300 + near * left, 284);
+        p.close();
+    }
+
+    private float span(float y) {
+        return far + (near - far) * (y - HORIZON) / DEPTH;
+    }
+
+    private void line(Canvas c, float pos, float y1, float y2, float width, int color) {
+        paint.setColor(color);
+        paint.setStrokeWidth(width);
+        c.drawLine(300 + pos * span(y1), y1, 300 + pos * span(y2), y2, paint);
+    }
+
+    private void drawRoad(Canvas c, float phase) {
+        paint.setShader(panel);
+        c.drawPaint(paint);
+        paint.setShader(asphalt);
+        c.drawPath(road, paint);
+        paint.setShader(guide);
+        c.drawPath(selected, paint);
         paint.setShader(null);
-        paint.setStrokeCap(Paint.Cap.BUTT);
+        int n = lanes.count();
         for (int i = 0; i <= n; i++) {
-            float pos = -1 + 2f * i / n;
-            paint.setColor(0xffd7edf5);
-            if (i == 0 || i == n) {
-                paint.setStrokeWidth(4);
-                c.drawLine(300 + pos * far, 72, 300 + pos * near, 284, paint);
+            float pos = boundary(i);
+            boolean edge = i == 0 || i == n;
+            boolean left = i > 0 && lanes.selected[i-1];
+            boolean right = i < n && lanes.selected[i];
+            if (left != right) {
+                line(c, pos, 72, 288, 13, 0x1351ffda);
+                line(c, pos, 72, 288, 7, 0x2751ffda);
+                line(c, pos, 72, 288, 2, 0xae53ffd2);
+            }
+            if (edge) {
+                line(c, pos, 72, 288, 3.5f, 0xffd5ecff);
             } else {
-                for (int j = -2; j < 6; j++) {
-                    float t = (j + phase) / 5;
-                    float a = Math.max(0, t), b = Math.min(1, t + .105f);
+                for (int j = -1; j < 5; j++) {
+                    float a = Math.max(0, (j + phase) / 5);
+                    float b = Math.min(1.02f, (j + phase) / 5 + .10f);
                     if (a >= b) continue;
-                    a *= a;
-                    b *= b;
-                    paint.setStrokeWidth(1.5f + 2.5f * a);
-                    c.drawLine(300 + pos * (far + (near - far) * a), 72 + 212 * a,
-                               300 + pos * (far + (near - far) * b), 72 + 212 * b, paint);
+                    line(c, pos, 72 + DEPTH*a*a, 72 + DEPTH*b*b, 1.4f + 2.8f*a*a,
+                            left != right ? 0xffbdffec : 0xe2deefff);
                 }
             }
         }
+        // 雾层覆盖道路和标线，箭头保留完整对比度。
+        paint.setColor(0xffffffff);
+        paint.setShader(mist);
+        c.drawRect(0, 64, 600, 136, paint);
+        paint.setShader(horizon);
+        c.save();
+        c.scale(1, .32f, 300, 76);
+        c.drawRect(0, -190, 600, 340, paint);
+        c.restore();
+        paint.setShader(null);
+    }
+
+    private void drawArrows(Canvas c, boolean replaying) {
+        int n = lanes.count();
+        float y = replaying ? 141 : 187;
+        float height = replaying ? .68f : 1.08f;
+        float width = Math.min(1.16f, 2 * span(y - 42 * height) / n / 96);
         for (int i = 0; i < n; i++) {
+            if (mainArrows[i] == null) continue;
             float center = -1 + (2f * i + 1) / n;
             c.save();
-            float arrowY = Double.isNaN(lane) ? 201 : 142;
-            c.translate(300 + center * (far + (arrowY - 72) / 212 * (near - far)), arrowY);
-            c.skew(center * (near - far) / 212, 0);
-            c.scale(Math.min(1, near * 2 / n / 116f), 1);
-            if (!Double.isNaN(lane)) c.scale(.78f, .68f);
-            // A shared turn lane retains the other permitted turn in a muted colour.
-            if (lanes.selected[i] && lanes.available[i] != lanes.directions[i]) {
-                paint.setColor(0xff417778);
-                arrow(c, lanes.available[i]);
+            c.translate(300 + center * span(y), y);
+            c.skew(center * (near - far) / DEPTH, 0);
+            c.scale(width, height);
+            int options = lanes.available[i];
+            if (options == LaneModel.RIGHT || options == LaneModel.U_RIGHT) c.translate(-10, 0);
+            if (options == LaneModel.LEFT || options == LaneModel.U_LEFT) c.translate(10, 0);
+            c.translate(0, 3);
+            paint.setColor(0x55132f42);
+            c.drawPath(mainArrows[i], paint);
+            c.translate(0, -3);
+            if (otherArrows[i] != null) {
+                paint.setColor(0xff78b8ae);
+                c.drawPath(otherArrows[i], paint);
             }
-            paint.setColor(lanes.selected[i] ? Color.WHITE : 0xff92a7b7);
-            arrow(c, lanes.directions[i]);
+            if (lanes.selected[i]) {
+                paint.setColor(0xffffffff);
+                paint.setShader(arrowLight);
+                c.drawPath(mainArrows[i], paint);
+                paint.setShader(null);
+            } else {
+                paint.setColor(0xffb0c7da);
+                c.drawPath(mainArrows[i], paint);
+            }
             c.restore();
         }
-        if (!Double.isNaN(lane)) {
-            float pos = -1 + (2 * (float) currentLane(now) - 1) / n;
-            car(c, 300 + pos * (far + .78f * (near - far)));
-        }
-        c.restore();
-        if (now - updated < 1000 && (from != target ||
-                (!Double.isNaN(lane) && previousLane != lane))) postInvalidateDelayed(66);
     }
 
-    private void car(Canvas c, float x) {
-        c.save();
-        c.translate(x, 236);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x55101d2b);
-        c.drawRoundRect(-30, -39, 30, 41, 18, 18, paint);
-        paint.setColor(0xff101f33);
-        c.drawRoundRect(-26, -39, 26, 37, 14, 14, paint);
-        paint.setColor(0xfff2f8ff);
-        c.drawRoundRect(-23, -36, 23, 34, 12, 12, paint);
-        paint.setColor(0xff163557);
-        c.drawRoundRect(-20, -24, 20, 23, 9, 9, paint);
-        paint.setColor(0xff4f93ff);
-        c.drawRoundRect(-16, -12, 16, 15, 6, 6, paint);
-        paint.setColor(0xffe03e43);
-        c.drawRoundRect(-21, 24, -7, 31, 3, 3, paint);
-        c.drawRoundRect(7, 24, 21, 31, 3, 3, paint);
-        c.restore();
-    }
-
-    private void arrow(Canvas c, int mask) {
-        if (mask == 0) return;
-        paint.setStrokeWidth(8);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        c.drawLine(0, 40, 0, 0, paint);
+    // 同一箭头的各分支取并集，避免交叉部位因轮廓方向相反而出现空洞。
+    private static Path arrow(int mask, int available) {
+        if (mask == 0) return null;
+        Path p = new Path();
+        p.moveTo(-7, 46);
+        float joint = (mask & (LaneModel.STRAIGHT | LaneModel.U_LEFT | LaneModel.U_RIGHT)) != 0 ? 2 : 6;
+        p.lineTo(-6, joint);
+        p.lineTo(6, joint);
+        p.lineTo(7, 46);
+        p.close();
         if ((mask & LaneModel.STRAIGHT) != 0) {
-            c.drawLine(0, 0, 0, -39, paint);
-            head(c, 0, -49, 0);
+            Path straight = new Path();
+            straight.moveTo(0, -50);
+            straight.lineTo(21, -21);
+            straight.lineTo(6, -24);
+            straight.lineTo(6, 3);
+            straight.lineTo(-6, 3);
+            straight.lineTo(-6, -24);
+            straight.lineTo(-21, -21);
+            straight.close();
+            p.op(straight, Path.Op.UNION);
         }
         for (int s = -1; s <= 1; s += 2) {
+            boolean u = (mask & (s < 0 ? LaneModel.U_LEFT : LaneModel.U_RIGHT)) != 0;
             if ((mask & (s < 0 ? LaneModel.LEFT : LaneModel.RIGHT)) != 0) {
-                c.drawLine(0, 0, 24 * s, -21, paint);
-                head(c, 35 * s, -31, 49 * s);
+                Path branch = new Path();
+                float h = (available & (s < 0 ? LaneModel.U_LEFT : LaneModel.U_RIGHT)) != 0 ? 27
+                        : (available & LaneModel.STRAIGHT) != 0 ? 18 : 0;
+                branch.moveTo(-6*s, 6+h);
+                branch.quadTo(-6*s, -5+h, 4*s, -12+h);
+                branch.lineTo(20*s, -26+h);
+                branch.lineTo(12*s, -34+h);
+                branch.lineTo(38*s, -37+h);
+                branch.lineTo(36*s, -10+h);
+                branch.lineTo(28*s, -18+h);
+                branch.lineTo(10*s, -2+h);
+                branch.quadTo(6*s, 2+h, 6*s, 9+h);
+                branch.close();
+                p.op(branch, Path.Op.UNION);
             }
-            if ((mask & (s < 0 ? LaneModel.U_LEFT : LaneModel.U_RIGHT)) != 0) {
-                paint.setStyle(Paint.Style.STROKE);
-                path.rewind();
-                path.moveTo(0, 0);
-                path.lineTo(0, -16);
-                path.cubicTo(0, -42, 31 * s, -42, 31 * s, -16);
-                c.drawPath(path, paint);
-                paint.setStyle(Paint.Style.FILL);
-                head(c, 31 * s, 0, 180);
+            if (u) {
+                Path turn = new Path();
+                turn.moveTo(-5*s, 5);
+                turn.lineTo(-5*s, -22);
+                turn.cubicTo(-5*s, -50, 36*s, -50, 36*s, -22);
+                turn.lineTo(36*s, -15);
+                turn.lineTo(45*s, -17);
+                turn.lineTo(31*s, 4);
+                turn.lineTo(17*s, -17);
+                turn.lineTo(26*s, -15);
+                turn.lineTo(26*s, -22);
+                turn.cubicTo(26*s, -37, 5*s, -37, 5*s, -22);
+                turn.lineTo(5*s, 5);
+                turn.close();
+                p.op(turn, Path.Op.UNION);
             }
+        }
+        return p;
+    }
+
+    @Override protected void onDraw(Canvas c) {
+        long now = SystemClock.uptimeMillis();
+        if (!drawn) {
+            Log.i(TAG, shownLog);
+            drawn = true;
+        }
+        int number = LaneProjection.number(lane);
+        if (number != lastNumber && number > 0) Log.i(TAG, replayHeaders[number].log);
+        lastNumber = number;
+
+        c.save();
+        c.scale(getWidth() / 600f, getHeight() / 284f);
+        c.clipPath(clip);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xffffffff);
+        drawRoad(c, offset(now) % 24 / 24);
+        drawArrows(c, !Double.isNaN(lane));
+        if (!Double.isNaN(lane)) {
+            float pos = -1 + (2 * (float) currentLane(now) - 1) / lanes.count();
+            float t = fraction(now);
+            float delta = (float) (lane - previousLane);
+            float envelope = 4 * t * (1 - t);
+            float yaw = Math.abs(delta) < .03f ? 0 : Math.max(-6, Math.min(6, delta * 12)) * envelope;
+            vehicle.draw(c, 300 + pos * span(228), yaw, envelope);
+        }
+        header(now).draw(c);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1);
+        paint.setColor(0xffffffff);
+        paint.setShader(rim);
+        c.drawRoundRect(.5f, .5f, 599.5f, 283.5f, 17.5f, 17.5f, paint);
+        paint.setShader(null);
+        c.restore();
+        int delay = frameDelay(now);
+        if (delay != 0) {
+            // 外部重绘或更快的导航回调到达时，最多保留一次待执行刷新。
+            removeCallbacks(nextFrame);
+            postDelayed(nextFrame, delay);
         }
     }
 
-    private void head(Canvas c, float x, float y, float angle) {
-        c.save();
-        c.translate(x, y);
-        c.rotate(angle);
-        path.rewind();
-        path.moveTo(0, 0);
-        path.lineTo(-16, 24);
-        path.lineTo(16, 24);
-        path.close();
-        c.drawPath(path, paint);
-        c.restore();
+    /** 车模局部坐标以车头中心为原点。两侧轮廓镜像复用，车尾宽于车头。 */
+    private static final class Vehicle {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Path body = new Path(), front = new Path(), roof = new Path();
+        private final Path rear = new Path(), reflection = new Path(), deck = new Path();
+        private final Path shoulder = new Path(), window = new Path(), mirror = new Path();
+        private final Path bumper = new Path(), diffuser = new Path(), lamp = new Path();
+        private final Path wing = new Path(), indicator = new Path(), tyre = new Path();
+        private final Shader silver = new LinearGradient(-50, 0, 50, 0, new int[]{
+                0xff5f7b99, 0xffeffaff, 0xffacc4d8, 0xfff8fdff, 0xffe8f2fa,
+                0xff9fbad2, 0xffffffff, 0xff56708f},
+                new float[]{0, .07f, .17f, .36f, .67f, .84f, .93f, 1}, Shader.TileMode.CLAMP);
+        private final Shader canopy = vertical(25, 58, 0xff94b2cc, 0xfff9fdff, 0xffd2e5f5, 0xffadc6dc);
+        private final Shader windshield = vertical(10, 32, 0xff6e94b5, 0xff2a4768, 0xff101f36);
+        private final Shader glass = vertical(51, 86, 0xff091626, 0xff294967, 0xff0b192e);
+        private final Shader flank = vertical(33, 97, 0xffb4cada, 0xffffffff, 0xff8caac4, 0xfff3fcff);
+        private final Shader trunk = vertical(83, 99, 0xff91b0cb, 0xfff4fcff, 0xff839eb9);
+        private final Shader tail = vertical(98, 121, 0xff637b94, 0xffeaf5ff, 0xff9bb1c8, 0xff415b79);
+        private final Shader trim = vertical(111, 126, 0xff314761, 0xff081321);
+        private final Shader glow = light(0xffe3f9ff);
+
+        Vehicle() {
+            body.moveTo(0, 0);
+            body.cubicTo(31, 0, 36, 4, 38, 15);
+            body.lineTo(47, 68);
+            body.cubicTo(51, 80, 51, 103, 47, 114);
+            body.quadTo(44, 124, 0, 123);
+            body.quadTo(-44, 124, -47, 114);
+            body.cubicTo(-51, 103, -51, 80, -47, 68);
+            body.lineTo(-38, 15);
+            body.cubicTo(-36, 4, -31, 0, 0, 0);
+            body.close();
+
+            front.moveTo(-34, 16);
+            front.cubicTo(-32, 6, 32, 6, 34, 16);
+            front.lineTo(29, 36);
+            front.lineTo(-29, 36);
+            front.close();
+            roof.moveTo(-29, 31);
+            roof.cubicTo(-27, 25, 27, 25, 29, 31);
+            roof.lineTo(33, 58);
+            roof.quadTo(0, 61, -33, 58);
+            roof.close();
+
+            rear.moveTo(-29, 54);
+            rear.cubicTo(-26, 50, 26, 50, 29, 54);
+            rear.lineTo(39, 81);
+            rear.cubicTo(39, 88, -39, 88, -39, 81);
+            rear.close();
+            reflection.moveTo(-28, 54);
+            reflection.quadTo(-21, 52, -4, 52);
+            reflection.lineTo(21, 85);
+            reflection.lineTo(2, 86);
+            reflection.close();
+            reflection.moveTo(1, 52);
+            reflection.lineTo(5, 52);
+            reflection.lineTo(29, 84);
+            reflection.lineTo(26, 85);
+            reflection.close();
+
+            window.moveTo(36, 22);
+            window.quadTo(41, 43, 44, 75);
+            window.lineTo(34, 54);
+            window.lineTo(31, 33);
+            window.close();
+            shoulder.moveTo(35, 33);
+            shoulder.quadTo(42, 70, 49, 78);
+            shoulder.lineTo(48, 94);
+            shoulder.lineTo(39, 82);
+            shoulder.lineTo(32, 52);
+            shoulder.close();
+            mirror.moveTo(38, 36);
+            mirror.cubicTo(42, 31, 53, 32, 53, 39);
+            mirror.quadTo(52, 43, 42, 41);
+            mirror.lineTo(38, 45);
+            mirror.close();
+            tyre.addRoundRect(34, 98, 47, 126, 4, 4, Path.Direction.CW);
+
+            deck.moveTo(-44, 83);
+            deck.quadTo(0, 90, 44, 83);
+            deck.lineTo(48, 94);
+            deck.quadTo(0, 101, -48, 94);
+            deck.close();
+            bumper.moveTo(-49, 97);
+            bumper.quadTo(0, 104, 49, 97);
+            bumper.lineTo(46, 115);
+            bumper.quadTo(0, 128, -46, 115);
+            bumper.close();
+            diffuser.moveTo(-47, 110);
+            diffuser.lineTo(-36, 114);
+            diffuser.lineTo(-27, 112);
+            diffuser.quadTo(0, 115, 27, 112);
+            diffuser.lineTo(36, 114);
+            diffuser.lineTo(47, 110);
+            diffuser.lineTo(45, 119);
+            diffuser.cubicTo(40, 126, -40, 126, -45, 119);
+            diffuser.close();
+
+            lamp.moveTo(-48, 94);
+            lamp.quadTo(0, 101, 48, 94);
+            wing.moveTo(48, 92);
+            wing.lineTo(46, 101);
+            wing.lineTo(29, 101);
+            wing.lineTo(17, 97);
+            wing.close();
+            indicator.moveTo(47, 93);
+            indicator.lineTo(45, 100);
+            indicator.lineTo(28, 99);
+            indicator.lineTo(22, 97);
+            indicator.close();
+        }
+
+        private void fill(Canvas c, Path path, Shader shader) {
+            p.setColor(0xffffffff);
+            p.setShader(shader);
+            c.drawPath(path, p);
+            p.setShader(null);
+        }
+
+        private void solid(Canvas c, Path path, int color) {
+            p.setColor(color);
+            c.drawPath(path, p);
+        }
+
+        private void stroke(Canvas c, Path path, float width, int color) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(width);
+            solid(c, path, color);
+            p.setStyle(Paint.Style.FILL);
+        }
+
+        // 径向渐变本身提供颜色，单独用透明度控制亮度。
+        private void halo(Canvas c, float x, float y, float w, float h, Shader shader, int alpha) {
+            c.save();
+            c.translate(x, y);
+            c.scale(w, h);
+            p.setShader(shader);
+            p.setAlpha(alpha);
+            c.drawCircle(0, 0, 1, p);
+            p.setShader(null);
+            c.restore();
+        }
+
+        private static Shader light(int color) {
+            return new RadialGradient(0, 0, 1, new int[]{color, color & 0x88ffffff, color & 0xffffff},
+                    new float[]{0, .48f, 1}, Shader.TileMode.CLAMP);
+        }
+        private final Shader shade = light(0xff010914), red = light(0xffff183b), amber = light(0xffffa100);
+
+        void draw(Canvas c, float x, float yaw, float pulse) {
+            c.save();
+            c.translate(x, 228);
+            c.rotate(yaw);
+            c.scale(.67f, .69f);
+            c.translate(0, -63);
+            halo(c, 0, 77, 68, 73, shade, 172);
+            halo(c, 0, 114, 61, 24, shade, 224);
+            for (int s = -1; s <= 1; s += 2) {
+                c.save();
+                c.scale(s, 1);
+                halo(c, 23, 4, 23, 34, glow, 91);
+                solid(c, tyre, 0xff08111d);
+                stroke(c, mirror, 2, 0xff162e41);
+                fill(c, mirror, flank);
+                c.restore();
+            }
+            stroke(c, body, 2, 0xff314c65);
+            fill(c, body, silver);
+            fill(c, front, windshield);
+            fill(c, roof, canopy);
+            fill(c, rear, glass);
+            solid(c, reflection, 0x405f9fdd);
+            for (int s = -1; s <= 1; s += 2) {
+                c.save();
+                c.scale(s, 1);
+                solid(c, window, 0xff132b43);
+                fill(c, shoulder, flank);
+                p.setStrokeWidth(1.6f);
+                p.setColor(0xfff7ffff);
+                c.drawLine(30, 51, 42, 82, p);
+                c.drawLine(24, 5, 34, 10, p);
+                c.restore();
+            }
+            fill(c, deck, trunk);
+            fill(c, bumper, tail);
+            fill(c, diffuser, trim);
+            p.setColor(0xff31455d);
+            c.drawRoundRect(-12, 104, 12, 110, 1, 1, p);
+            p.setColor(0xff93a8bc);
+            c.drawLine(-23, 117, 23, 117, p);
+            stroke(c, lamp, 7, 0xff510a20);
+            stroke(c, lamp, 11, 0x44ff1436);
+            stroke(c, lamp, 4, 0xffff1231);
+            stroke(c, lamp, 1.5f, 0xffffb7aa);
+            for (int s = -1; s <= 1; s += 2) {
+                c.save();
+                c.scale(s, 1);
+                halo(c, 37, 98, 26, 15, red, 147);
+                solid(c, wing, 0xffff1536);
+                p.setColor(0xffffafaf);
+                c.drawLine(23, 97, 45, 95, p);
+                if (s * yaw > 0) {
+                    halo(c, 38, 97, 26, 19, amber, (int) (220 * pulse));
+                    solid(c, indicator, ((int) (255 * pulse) << 24) | 0xffca34);
+                }
+                c.restore();
+            }
+            c.restore();
+        }
     }
 }
