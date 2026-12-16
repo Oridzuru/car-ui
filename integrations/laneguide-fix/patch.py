@@ -1,7 +1,7 @@
 """车机高德车道导航共存包（com.autonavi.laneguide）本地确定性缺陷离线精修规则。
 
 核心边界：
-1. 仅修复本地确定性 Bug（云控不对称覆写用户偏好、假激活阻断合法授权同步、GNSS 星历截断与丢点、
+1. 修复本地确定性 Bug（云控不对称覆写用户偏好、假激活阻断合法授权同步、GNSS 星历截断与丢点、
    无温度计拦截陀螺仪、BYD 车身代理安全白名单挂载、Manifest 权限/CATEGORY_HOME/拼写、
    虚拟屏切回漏调尺寸变更、车道渲染失败误标完成与销毁重建重试计数重置、高频写盘与泄漏扫描轮询）。
 2. 严禁伪造授权凭据、严禁绕过云端鉴权或篡改真实身份。
@@ -39,7 +39,7 @@ WHITELISTED_BYD_PROXIES = (
     'Lcom/autosdk/bussiness/vehicle/proxy/BYDAutoLocationProxy;',
 )
 
-# 受精修补丁影响的 6 个 DEX 及其对应的反汇编目录名
+# 受精修补丁影响的 DEX 及其对应的反汇编目录名
 TARGET_DEX_TO_DIR = {
     'classes2.dex': 'smali_classes2',
     'classes5.dex': 'smali_classes5',
@@ -47,9 +47,10 @@ TARGET_DEX_TO_DIR = {
     'classes10.dex': 'smali_classes10',
     'classes15.dex': 'smali_classes15',
     'classes16.dex': 'smali_classes16',
+    'classes17.dex': 'smali_classes17',
 }
 
-# 全部 13 个受控修改的 Smali 文件清单（零新增类、零删除类）
+# 原始 DEX 中受控修改的 Smali 文件清单
 EXPECTED_CHANGED_SMALI = (
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali',
     'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali',
@@ -57,6 +58,7 @@ EXPECTED_CHANGED_SMALI = (
     'smali_classes10/spi/h70.smali',
     'smali_classes15/com/byd/automap/application/AutoApplication.smali',
     'smali_classes16/com/autonavi/portable/LaneDefaults.smali',
+    'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali',
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo$c.smali',
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali',
     'smali_classes2/spi/pa3$b.smali',
@@ -73,8 +75,6 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
 
 # static fields
-.field private static final AUTH_SYNC_COOLDOWN_MS:J = 0x3a98L
-
 .field private static final GNSS_STATUS_FRESH_MS:J = 0x3a98L
 
 .field private static final MAX_GSV_PER_GROUP:I = 0x10
@@ -94,8 +94,6 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
         }
     .end annotation
 .end field
-
-.field private static volatile lastAuthSyncElapsedMs:J
 
 .field private static volatile lastGnssElapsedMs:J
 
@@ -135,8 +133,6 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
     sput v0, Lcom/autonavi/portable/LaneDefaults;->realAuthState:I
 
     const-wide/16 v1, 0x0
-
-    sput-wide v1, Lcom/autonavi/portable/LaneDefaults;->lastAuthSyncElapsedMs:J
 
     sput v0, Lcom/autonavi/portable/LaneDefaults;->lastUsedSatellites:I
 
@@ -239,28 +235,22 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
     invoke-direct {v0, v1}, Lcom/autosdk/common/storage/MapSharePreference;-><init>(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceName;)V
 
-    sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->laneNaviEnable:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
-
-    const/4 v2, 0x1
-
-    invoke-virtual {v0, v1, v2}, Lcom/autosdk/common/storage/MapSharePreference;->j(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)V
-
     sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->laneOpen:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
 
     invoke-virtual {v0, v1}, Lcom/autosdk/common/storage/MapSharePreference;->c(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;)Z
 
-    move-result v1
+    move-result v2
 
-    if-nez v1, :cond_0
+    if-nez v2, :cond_0
 
-    sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->laneOpen:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+    const/4 v2, 0x1
 
     invoke-virtual {v0, v1, v2}, Lcom/autosdk/common/storage/MapSharePreference;->j(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)V
 
     :cond_0
     const-string v0, "PortableLane"
 
-    const-string v1, "Bundled lane feature enabled; user toggle preserved"
+    const-string v1, "Default laneOpen initialized if unset; user toggle preserved"
 
     invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
 
@@ -467,131 +457,15 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 .end method
 
 .method public static effectiveLocalState(I)I
-    .locals 6
+    .locals 2
 
     sput p0, Lcom/autonavi/portable/LaneDefaults;->realAuthState:I
-
-    new-instance v0, Lcom/autosdk/common/storage/MapSharePreference;
-
-    sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceName;->laneNavi:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceName;
-
-    invoke-direct {v0, v1}, Lcom/autosdk/common/storage/MapSharePreference;-><init>(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceName;)V
-
-    sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->laneNaviEnable:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
-
-    const/4 v2, 0x0
-
-    invoke-virtual {v0, v1, v2}, Lcom/autosdk/common/storage/MapSharePreference;->d(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)Z
-
-    move-result v1
-
-    sget-object v3, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->laneOpen:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
-
-    invoke-virtual {v0, v3, v2}, Lcom/autosdk/common/storage/MapSharePreference;->d(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)Z
-
-    move-result v0
-
-    const/4 v3, 0x5
-
-    if-ne p0, v3, :cond_0
-
-    const/4 v2, 0x1
-
-    :cond_0
-    nop
-
-    const-string v4, "authState real="
-
-    const-string v5, "PortableLane"
-
-    if-nez v2, :cond_1
-
-    if-eqz v0, :cond_1
-
-    nop
 
     new-instance v0, Ljava/lang/StringBuilder;
 
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
 
-    invoke-virtual {v0, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v0
-
-    invoke-virtual {v0, p0}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
-
-    move-result-object p0
-
-    const-string v0, " realVerified=false laneNaviEnable="
-
-    invoke-virtual {p0, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object p0
-
-    invoke-virtual {p0, v1}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
-
-    move-result-object p0
-
-    const-string v0, " laneOpen=true effectiveLocal=5; cloud lane data still unverified"
-
-    invoke-virtual {p0, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object p0
-
-    invoke-virtual {p0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object p0
-
-    invoke-static {v5, p0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;)I
-
-    const/4 p0, 0x5
-
-    goto :goto_0
-
-    :cond_1
-    new-instance v3, Ljava/lang/StringBuilder;
-
-    invoke-direct {v3}, Ljava/lang/StringBuilder;-><init>()V
-
-    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v3
-
-    invoke-virtual {v3, p0}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
-
-    move-result-object v3
-
-    const-string v4, " realVerified="
-
-    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v3
-
-    invoke-virtual {v3, v2}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
-
-    move-result-object v2
-
-    const-string v3, " laneNaviEnable="
-
-    invoke-virtual {v2, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v2
-
-    invoke-virtual {v2, v1}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
-
-    move-result-object v1
-
-    const-string v2, " laneOpen="
-
-    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v1
-
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
-
-    move-result-object v0
-
-    const-string v1, " effectiveLocal="
+    const-string v1, "authState real="
 
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
@@ -605,9 +479,10 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
     move-result-object v0
 
-    invoke-static {v5, v0}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    const-string v1, "PortableLane"
 
-    :goto_0
+    invoke-static {v1, v0}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+
     return p0
 .end method
 
@@ -1043,54 +918,6 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
     return v2
 .end method
-
-.method public static shouldSkipAuthSync()Z
-    .locals 8
-
-    sget v0, Lcom/autonavi/portable/LaneDefaults;->realAuthState:I
-
-    const/4 v1, 0x5
-
-    const/4 v2, 0x1
-
-    if-ne v0, v1, :cond_0
-
-    return v2
-
-    :cond_0
-    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
-
-    move-result-wide v0
-
-    sget-wide v3, Lcom/autonavi/portable/LaneDefaults;->lastAuthSyncElapsedMs:J
-
-    const-wide/16 v5, 0x0
-
-    cmp-long v7, v3, v5
-
-    if-lez v7, :cond_1
-
-    cmp-long v5, v0, v3
-
-    if-ltz v5, :cond_1
-
-    sub-long v3, v0, v3
-
-    const-wide/16 v5, 0x3a98
-
-    cmp-long v7, v3, v5
-
-    if-gez v7, :cond_1
-
-    return v2
-
-    :cond_1
-    sput-wide v0, Lcom/autonavi/portable/LaneDefaults;->lastAuthSyncElapsedMs:J
-
-    const/4 v0, 0x0
-
-    return v0
-.end method
 """
 
 
@@ -1243,50 +1070,196 @@ def _patch_gray_config_callback(text: str) -> str:
 
 
 def _patch_lane_aos_manager(text: str) -> str:
-    """本地假激活打开 UI 门禁时，只要真实云端授权未就绪，仍放行官方合法授权同步（带冷却限频）。"""
-    init_before = """    :cond_1
-    sget-boolean v1, Lcom/byd/sdk_model_lane/common/constant/LaneConstant;->isActivate:Z
+    """保留原厂原生 isActivate 同步门禁与真实鉴权流程，仅对诊断日志脱敏以消除 VID 与错误凭证输出。"""
+    ctor_before = """    const/4 v1, 0x1
 
-    if-nez v1, :cond_2
+    new-array v1, v1, [Ljava/lang/Object;
 
-    iget-object v1, p0, Lcom/byd/sdk_model_lane/aos/LaneAosManager;->authenticationService:Lcom/autonavi/gbl/activation/AuthenticationService;
+    const/4 v2, 0x0
 
-    invoke-virtual {v1}, Lcom/autonavi/gbl/activation/AuthenticationService;->sync()I"""
-    init_after = """    :cond_1
-    invoke-static {}, Lcom/autonavi/portable/LaneDefaults;->shouldSkipAuthSync()Z
+    aput-object v0, v1, v2
 
-    move-result v1
+    const-string v2, "LaneAosManager"
 
-    if-nez v1, :cond_2
+    const-string v3, "vid real:{?}"
 
-    iget-object v1, p0, Lcom/byd/sdk_model_lane/aos/LaneAosManager;->authenticationService:Lcom/autonavi/gbl/activation/AuthenticationService;
+    invoke-static {v2, v3, v1}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    ctor_after = """    const/4 v1, 0x1
 
-    invoke-virtual {v1}, Lcom/autonavi/gbl/activation/AuthenticationService;->sync()I"""
-    text = replace_once(text, init_before, init_after, 'LaneAosManager.initAuthenticationService')
+    const/4 v2, 0x0
 
-    sync_before = """.method public syncAuthRequest()V
-    .locals 3
+    if-eqz v0, :cond_no_vid
 
-    iget-object v0, p0, Lcom/byd/sdk_model_lane/aos/LaneAosManager;->authenticationService:Lcom/autonavi/gbl/activation/AuthenticationService;
+    move v3, v1
 
-    if-eqz v0, :cond_0
+    goto :goto_vid_log
 
-    sget-boolean v0, Lcom/byd/sdk_model_lane/common/constant/LaneConstant;->isActivate:Z
+    :cond_no_vid
+    move v3, v2
 
-    if-nez v0, :cond_0"""
-    sync_after = """.method public syncAuthRequest()V
-    .locals 3
+    :goto_vid_log
+    new-array v1, v1, [Ljava/lang/Object;
 
-    iget-object v0, p0, Lcom/byd/sdk_model_lane/aos/LaneAosManager;->authenticationService:Lcom/autonavi/gbl/activation/AuthenticationService;
+    invoke-static {v3}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
 
-    if-eqz v0, :cond_0
+    move-result-object v3
 
-    invoke-static {}, Lcom/autonavi/portable/LaneDefaults;->shouldSkipAuthSync()Z
+    aput-object v3, v1, v2
 
-    move-result v0
+    const-string v2, "LaneAosManager"
 
-    if-nez v0, :cond_0"""
-    return replace_once(text, sync_before, sync_after, 'LaneAosManager.syncAuthRequest')
+    const-string v3, "vid present:{?}"
+
+    invoke-static {v2, v3, v1}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    text = replace_once(text, ctor_before, ctor_after, 'LaneAosManager.<init>_redact_vid')
+
+    para_before = """    const/4 p4, 0x3
+
+    new-array p4, p4, [Ljava/lang/Object;
+
+    const/4 v1, 0x0
+
+    aput-object p3, p4, v1
+
+    const/4 p3, 0x1
+
+    invoke-static {p1}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
+
+    move-result-object p1
+
+    aput-object p1, p4, p3
+
+    const/4 p1, 0x2
+
+    aput-object p2, p4, p1
+
+    const-string p1, "LaneAosManager"
+
+    const-string p2, "auth:{?}  setVid vid:{?}  pid:{?}"
+
+    invoke-static {p1, p2, p4}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    para_after = """    const/4 p4, 0x2
+
+    new-array p4, p4, [Ljava/lang/Object;
+
+    invoke-static {p1}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
+
+    move-result-object p1
+
+    const/4 v1, 0x0
+
+    aput-object p1, p4, v1
+
+    const/4 p1, 0x1
+
+    if-eqz p2, :cond_no_param_vid
+
+    move v2, p1
+
+    goto :goto_param_vid_log
+
+    :cond_no_param_vid
+    move v2, v1
+
+    :goto_param_vid_log
+    invoke-static {v2}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
+
+    move-result-object p2
+
+    aput-object p2, p4, p1
+
+    const-string p1, "LaneAosManager"
+
+    const-string p2, "initAos auth:{?} hasVid:{?}"
+
+    invoke-static {p1, p2, p4}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    text = replace_once(text, para_before, para_after, 'LaneAosManager.initAosManagerWithPara_redact_vid')
+
+    err_before = """    invoke-static {p1}, Lcom/autosdk/bussiness/common/utils/GsonUtils;->toJson(Ljava/lang/Object;)Ljava/lang/String;
+
+    move-result-object v0
+
+    const/4 v1, 0x1
+
+    new-array v2, v1, [Ljava/lang/Object;
+
+    const/4 v3, 0x0
+
+    aput-object v0, v2, v3
+
+    const-string v0, "LaneAosManager"
+
+    const-string v3, "onAuthcarTokenError: {?}"
+
+    invoke-static {v0, v3, v2}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    err_after = """    const/4 v0, 0x2
+
+    new-array v2, v0, [Ljava/lang/Object;
+
+    iget v0, p1, Lcom/autonavi/gbl/aosclient/model/AuthTokenInfo;->status:I
+
+    invoke-static {v0}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v0
+
+    const/4 v3, 0x0
+
+    aput-object v0, v2, v3
+
+    iget v0, p1, Lcom/autonavi/gbl/aosclient/model/AuthTokenInfo;->errorCode:I
+
+    invoke-static {v0}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v0
+
+    const/4 v1, 0x1
+
+    aput-object v0, v2, v1
+
+    const-string v0, "LaneAosManager"
+
+    const-string v3, "onAuthcarTokenError status:{?} errorCode:{?}"
+
+    invoke-static {v0, v3, v2}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    return replace_once(text, err_before, err_after, 'LaneAosManager.onAuthcarTokenError_redact')
+
+
+def _patch_lane_recovery(text: str) -> str:
+    """只限制旧兼容层额外合成的联网广播，不影响原生联网事件或定位恢复。"""
+    before = """    :cond_1
+    if-nez v3, :cond_2
+
+    const-string v0, "spi.ps5"
+""".rstrip()
+    # recoverLane() 返回 true 仅表示无需再重试。原 APK 中 0..3 是明确的
+    # 无权益、关闭、未开通或过期。网络错误等暂态允许前三次额外恢复。
+    after = """    :cond_1
+    if-nez v3, :cond_2
+
+    invoke-static {}, Lcom/autonavi/portable/LaneDefaults;->getRealAuthState()I
+
+    move-result v8
+
+    if-ltz v8, :cond_retry
+
+    const/4 v9, 0x3
+
+    if-le v8, v9, :cond_done
+
+    :cond_retry
+    sget v8, Lcom/autonavi/portable/PortableLaneRecovery;->attempt:I
+
+    const/4 v9, 0x3
+
+    if-le v8, v9, :cond_broadcast
+
+    :cond_done
+    return v4
+
+    :cond_broadcast
+    const-string v0, "spi.ps5"
+""".rstrip()
+    return replace_once(text, before, after, 'PortableLaneRecovery.recoverLane')
 
 
 def _patch_lane_sdk_service(text: str) -> str:
@@ -1642,7 +1615,7 @@ def _patch_lane_map_view_observer(text: str) -> str:
 
 
 def _patch_h70(text: str) -> str:
-    """修复 GNSS 星历 API>=24 全星座收集、真实用星数、采样毫秒时间戳一致性与定位点误丢弃。"""
+    """修复 GNSS 星历 API>=24 全星座收集、真实用星数与采样毫秒时间戳一致性，保留 GpsStatus.create API30 回退及 acceptIfFresh 时序检查。"""
     gsv_before = """    :cond_0
     sget v0, Landroid/os/Build$VERSION;->SDK_INT:I
 
@@ -1659,7 +1632,7 @@ def _patch_h70(text: str) -> str:
     :cond_gnss_fallback
     sget v0, Landroid/os/Build$VERSION;->SDK_INT:I
 
-    const/16 v1, 0x18"""
+    const/16 v1, 0x1e"""
     text = replace_once(text, gsv_before, gsv_after, 'spi/h70.m_sdk24')
 
     ms_before = """    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
@@ -1699,50 +1672,7 @@ def _patch_h70(text: str) -> str:
     move-result v1
 
     iput v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->num:I"""
-    text = replace_once(text, num_before, num_after, 'spi/h70.n_usedInFix')
-
-    drop_before = """    :cond_0
-    invoke-static {p1}, Lcom/autonavi/portable/PortableSpeed;->acceptIfFresh(Landroid/location/Location;)Z
-
-    move-result v1
-
-    if-nez v1, :cond_1
-
-    return-void
-
-    :cond_1
-    invoke-static {}, Lcom/autonavi/portable/PortableLaneRecovery;->onGpsAvailable()V
-
-    invoke-static {}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getInstance()Lcom/autosdk/bussiness/vehicle/BydAutoHub;
-
-    move-result-object v1
-
-    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoSpeed()Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;
-
-    move-result-object v1
-
-    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V"""
-    drop_after = """    :cond_0
-    invoke-static {p1}, Lcom/autonavi/portable/PortableSpeed;->acceptIfFresh(Landroid/location/Location;)Z
-
-    move-result v1
-
-    invoke-static {}, Lcom/autonavi/portable/PortableLaneRecovery;->onGpsAvailable()V
-
-    if-eqz v1, :cond_1
-
-    invoke-static {}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getInstance()Lcom/autosdk/bussiness/vehicle/BydAutoHub;
-
-    move-result-object v1
-
-    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoSpeed()Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;
-
-    move-result-object v1
-
-    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V
-
-    :cond_1"""
-    return replace_once(text, drop_before, drop_after, 'spi/h70.portableOnLocationChangedInternal')
+    return replace_once(text, num_before, num_after, 'spi/h70.n_usedInFix')
 
 
 def _patch_base_sensor_controller(text: str) -> str:
@@ -1896,7 +1826,7 @@ def _patch_auto_application(text: str) -> str:
 
 
 def _patch_lane_defaults(text: str) -> str:
-    """替换 LaneDefaults 为包含真实授权/本地开关分离日志、合法同步冷却放行、全星座 GSV 与渲染状态重置的实现。"""
+    """替换 LaneDefaults 为真实鉴权状态透传、无凭证数字日志、全星座 GSV 与渲染状态重置的实现。"""
     if '.class public final Lcom/autonavi/portable/LaneDefaults;' not in text:
         raise RuntimeError('Unexpected LaneDefaults.smali header')
     if '.method public static effectiveLocalState(I)I' not in text:
@@ -1918,6 +1848,7 @@ _PATCHERS = {
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali': _patch_location_controller,
     'smali_classes15/com/byd/automap/application/AutoApplication.smali': _patch_auto_application,
     'smali_classes16/com/autonavi/portable/LaneDefaults.smali': _patch_lane_defaults,
+    'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali': _patch_lane_recovery,
 }
 
 _LABEL_RE = re.compile(

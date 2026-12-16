@@ -1,4 +1,4 @@
-"""独立审计精修后的导航 APK：校验签名、对齐、未改动资源零篡改及全部 13 个类的字节码语义。"""
+"""独立审计精修后的导航 APK：校验签名、对齐、未改动资源零篡改及原包字节码语义。"""
 from __future__ import annotations
 
 import hashlib
@@ -71,7 +71,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         run([BT / 'aapt2', 'dump', 'badging', apk], stdout=f)
     assert f"package: name='{PACKAGE}'" in badging_log.read_text(encoding='utf-8')
 
-    # 2. 逐条目核查 ZIP 容器：除 Manifest、签名与 6 个目标 DEX 外，其余 17000+ 条目必须逐字节无损一致
+    # 2. 逐条目核查 ZIP 容器：除 Manifest、签名与目标 DEX 外，其余条目必须逐字节无损一致
     allowed_modified = {'AndroidManifest.xml', *TARGET_DEX_TO_DIR.keys()}
     preserved_checked = 0
     with zipfile.ZipFile(original, 'r') as src_zf, zipfile.ZipFile(apk, 'r') as dst_zf:
@@ -119,7 +119,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert 'android.intent.category.LAUNCHER' in main_cats
     assert 'android.intent.category.HOME_ONLY' in main_cats
 
-    # 4. 独立反汇编原始与目标 6 个 DEX，逐类对账字节码语义
+    # 4. 独立反汇编原始与目标 DEX，逐类对账字节码语义
     dextool_cp = f'{ensure_dextool(VERIFY_TMP / "dextool")}:{APKTOOL}'
     orig_smali_root = VERIFY_TMP / 'orig_smali'
     patched_smali_root = VERIFY_TMP / 'patched_smali'
@@ -151,7 +151,8 @@ def verify(apk_arg: Path | str | None = None) -> dict:
 
     # 5. 关键修复语义显式断言
     h70 = (patched_smali_root / 'smali_classes10/spi/h70.smali').read_text(encoding='utf-8')
-    assert 'dispatchGnssStatus' in h70 and '0x18' in h70
+    assert 'dispatchGnssStatus' in h70 and 'const/16 v1, 0x1e' in h70
+    assert '->acceptIfFresh(Landroid/location/Location;)Z' in h70
     assert 'Landroid/location/Location;->getTime()J' in h70
     assert 'resolveUsedSatellites' in h70 and 'const/16 v1, 0x9' not in h70
 
@@ -161,10 +162,20 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert '.catchall' in proxy
 
     lane_aos = (patched_smali_root / 'smali_classes5/com/byd/sdk_model_lane/aos/LaneAosManager.smali').read_text(encoding='utf-8')
-    assert lane_aos.count('shouldSkipAuthSync()Z') == 2
+    assert 'shouldSkipAuthSync' not in lane_aos
+    assert 'vid real:' not in lane_aos and 'setVid vid:' not in lane_aos
+    assert '->isActivate:Z' in lane_aos
+    assert 'GsonUtils;->toJson' not in lane_aos
 
     lane_defaults = (patched_smali_root / 'smali_classes16/com/autonavi/portable/LaneDefaults.smali').read_text(encoding='utf-8')
-    assert 'realVerified=' in lane_defaults and 'cloud lane data still unverified' in lane_defaults
+    assert 'const/16 v1, 0x18' in lane_defaults and 'laneNaviEnable' not in lane_defaults
+    effective = lane_defaults.split('.method public static effectiveLocalState(I)I', 1)[1].split('.end method', 1)[0]
+    assert 'authState real=' in effective and 'return p0' in effective
+    assert 'effectiveLocal=5' not in lane_defaults and 'shouldSkipAuthSync' not in lane_defaults
+
+    recovery = (patched_smali_root / 'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali').read_text(encoding='utf-8')
+    assert 'LaneDefaults;->getRealAuthState()I' in recovery
+    assert '->attempt:I' in recovery and 'if-le v8, v9,' in recovery
 
     result = {
         'apk_sha256': record['apk_sha256'],
@@ -177,7 +188,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         'manifest_byd_common_permissions': list(BYD_COMMON_PERMISSIONS),
         'manifest_home_category_removed': True,
         'manifest_carlife_typo_fixed': True,
-        'auth_forgery_check': 'NONE_PURE_LOCAL_FIXES',
+        'auth_state_passthrough_checked': True,
     }
     (out_dir / 'verification.json').write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + '\n',

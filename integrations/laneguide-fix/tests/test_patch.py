@@ -90,7 +90,7 @@ class ManifestPatchTest(unittest.TestCase):
 
 
 class SmaliFixturesAndRealApkTest(unittest.TestCase):
-    """验证全部 13 个目标 Smali 补丁的精确锚点、字节码不变量及重编兼容性。"""
+    """验证全部目标 Smali 补丁的精确锚点、字节码不变量及重编兼容性。"""
 
     def test_untargeted_smali_is_untouched(self) -> None:
         sample = '.class public Lfoo/Bar;\n.super Ljava/lang/Object;\nconst/16 v1, 0x9\n'
@@ -124,7 +124,8 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         from project import ANDROID, APKTOOL, JAVA_HOME, run
         from build import ensure_dextool, reset_tmp_dir
 
-        tmp_dir = Path('/tmp/nav-carbon/laneguide-retry-jvm-test').resolve()
+        tmp_root = Path(os.environ.get('LANEGUIDE_TEST_TMP', '/tmp/nav-carbon/laneguide-fix-unittest')).resolve()
+        tmp_dir = tmp_root / 'retry-jvm'
         reset_tmp_dir(tmp_dir)
         dextool_cp = f'{ensure_dextool(tmp_dir / "dextool")}:{APKTOOL}'
 
@@ -206,6 +207,365 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
             'BytecodeAudit', out_dex,
         ])
 
+    def test_recovery_stops_synthetic_events_after_definitive_answers(self):
+        rel = 'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali'
+        snippet = """    :cond_1
+    if-nez v3, :cond_2
+
+    const-string v0, "spi.ps5"
+""".rstrip()
+        updated = patch_smali(snippet, rel)
+        self.assertIn('LaneDefaults;->getRealAuthState()I', updated)
+        self.assertIn('if-ltz v8, :cond_retry', updated)
+        self.assertIn('const/4 v9, 0x3', updated)
+        self.assertIn('if-le v8, v9, :cond_done', updated)
+        self.assertIn('PortableLaneRecovery;->attempt:I', updated)
+        self.assertLess(updated.index('return v4'), updated.index('"spi.ps5"'))
+        with self.assertRaises(RuntimeError):
+            patch_smali(updated, rel)
+
+    def test_lane_defaults_authentic_state_and_preference_preservation(self) -> None:
+        """验证 LaneDefaults 原样返回真实鉴权状态、不强写 laneNaviEnable、不覆盖已关闭的 laneOpen 且移除同步拦截。"""
+        self.assertNotIn('shouldSkipAuthSync', LANE_DEFAULTS_SMALI)
+        self.assertNotIn('laneNaviEnable', LANE_DEFAULTS_SMALI)
+        self.assertNotIn('cloud lane data still unverified', LANE_DEFAULTS_SMALI)
+        self.assertNotIn('Local gate override', LANE_DEFAULTS_SMALI)
+        self.assertNotIn('realVerified', LANE_DEFAULTS_SMALI)
+        self.assertIn('authState real=', LANE_DEFAULTS_SMALI)
+
+        from project import ANDROID, APKTOOL, JAVA_HOME, run
+        from build import ensure_dextool, reset_tmp_dir
+
+        tmp_root = Path(os.environ.get('LANEGUIDE_TEST_TMP', '/tmp/nav-carbon/laneguide-fix-unittest')).resolve()
+        tmp_dir = tmp_root / 'auth-defaults-jvm'
+        reset_tmp_dir(tmp_dir)
+        dextool_cp = f'{ensure_dextool(tmp_dir / "dextool")}:{APKTOOL}'
+
+        smali_dir = tmp_dir / 'smali'
+        target_smali = smali_dir / 'com/autonavi/portable/LaneDefaults.smali'
+        target_smali.parent.mkdir(parents=True, exist_ok=True)
+        target_smali.write_text(LANE_DEFAULTS_SMALI, encoding='utf-8')
+        out_dex = tmp_dir / 'lane_defaults.dex'
+        run([JAVA_HOME / 'bin/java', '-cp', dextool_cp, 'DexTool', 'build', '24', smali_dir, out_dex])
+
+        probe_dir = tmp_dir / 'probe'
+        probe_dir.mkdir(parents=True, exist_ok=True)
+        (probe_dir / 'AuthDefaultsAudit.java').write_text(
+            'import com.android.tools.smali.dexlib2.Opcode;\n'
+            'import com.android.tools.smali.dexlib2.dexbacked.DexBackedClassDef;\n'
+            'import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile;\n'
+            'import com.android.tools.smali.dexlib2.dexbacked.DexBackedMethod;\n'
+            'import com.android.tools.smali.dexlib2.iface.instruction.Instruction;\n'
+            'import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction;\n'
+            'import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction;\n'
+            'import java.io.File;\n'
+            'import java.nio.file.Files;\n'
+            'import java.util.ArrayList;\n'
+            'import java.util.List;\n'
+            'public final class AuthDefaultsAudit {\n'
+            '    public static void main(String[] args) throws Exception {\n'
+            '        byte[] raw = Files.readAllBytes(new File(args[0]).toPath());\n'
+            '        DexBackedDexFile df = new DexBackedDexFile(raw, 0);\n'
+            '        DexBackedClassDef cls = null;\n'
+            '        for (Object co : df.classSection) {\n'
+            '            DexBackedClassDef c = (DexBackedClassDef) co;\n'
+            '            if ("Lcom/autonavi/portable/LaneDefaults;".equals(c.getType())) cls = c;\n'
+            '        }\n'
+            '        if (cls == null) throw new AssertionError("Missing LaneDefaults");\n'
+            '        boolean checkedEffective = false;\n'
+            '        boolean checkedApply = false;\n'
+            '        boolean checkedGnss24 = false;\n'
+            '        for (Object mo : cls.getDirectMethods()) {\n'
+            '            DexBackedMethod m = (DexBackedMethod) mo;\n'
+            '            if ("shouldSkipAuthSync".equals(m.getName())) {\n'
+            '                throw new AssertionError("shouldSkipAuthSync must be removed");\n'
+            '            }\n'
+            '            if ("effectiveLocalState".equals(m.getName())) {\n'
+            '                checkedEffective = true;\n'
+            '                List<String> refs = new ArrayList<String>();\n'
+            '                for (Object io : m.getImplementation().getInstructions()) {\n'
+            '                    Instruction ins = (Instruction) io;\n'
+            '                    if (ins instanceof NarrowLiteralInstruction) {\n'
+            '                        int lit = ((NarrowLiteralInstruction) ins).getNarrowLiteral();\n'
+            '                        if (lit == 5) {\n'
+            '                            throw new AssertionError("effectiveLocalState must not forge state 5");\n'
+            '                        }\n'
+            '                    }\n'
+            '                    if (ins.getOpcode().name().startsWith("IF_")) {\n'
+            '                        throw new AssertionError("effectiveLocalState must unconditionally pass through input");\n'
+            '                    }\n'
+            '                    if (ins instanceof ReferenceInstruction) {\n'
+            '                        refs.add(((ReferenceInstruction) ins).getReference().toString());\n'
+            '                    }\n'
+            '                }\n'
+            '                if (!refs.toString().contains("authState real=")) {\n'
+            '                    throw new AssertionError("effectiveLocalState missing authState real= log: " + refs);\n'
+            '                }\n'
+            '            }\n'
+            '            if ("apply".equals(m.getName())) {\n'
+            '                checkedApply = true;\n'
+            '                List<String> refs = new ArrayList<String>();\n'
+            '                for (Object io : m.getImplementation().getInstructions()) {\n'
+            '                    Instruction ins = (Instruction) io;\n'
+            '                    if (ins instanceof ReferenceInstruction) {\n'
+            '                        refs.add(((ReferenceInstruction) ins).getReference().toString());\n'
+            '                    }\n'
+            '                }\n'
+            '                String joined = refs.toString();\n'
+            '                if (joined.contains("laneNaviEnable")) {\n'
+            '                    throw new AssertionError("apply must not write cloud laneNaviEnable: " + joined);\n'
+            '                }\n'
+            '                if (!joined.contains("laneOpen") || !joined.contains("->c(") || !joined.contains("->j(")) {\n'
+            '                    throw new AssertionError("apply must guard default laneOpen with contains check: " + joined);\n'
+            '                }\n'
+            '            }\n'
+            '            if ("dispatchGnssStatus".equals(m.getName())) {\n'
+            '                for (Object io : m.getImplementation().getInstructions()) {\n'
+            '                    Instruction ins = (Instruction) io;\n'
+            '                    if (ins instanceof NarrowLiteralInstruction\n'
+            '                            && ((NarrowLiteralInstruction) ins).getNarrowLiteral() == 24) {\n'
+            '                        checkedGnss24 = true;\n'
+            '                    }\n'
+            '                }\n'
+            '            }\n'
+            '        }\n'
+            '        if (!checkedEffective || !checkedApply || !checkedGnss24) {\n'
+            '            throw new AssertionError("Missing expected methods in LaneDefaults");\n'
+            '        }\n'
+            '    }\n'
+            '}\n',
+            encoding='utf-8',
+        )
+        run([
+            JAVA_HOME / 'bin/javac', '-source', '8', '-target', '8', '-Xlint:-options',
+            '-cp', f'{APKTOOL}:{ANDROID}', '-d', probe_dir, probe_dir / 'AuthDefaultsAudit.java',
+        ])
+        run([
+            JAVA_HOME / 'bin/java', '-cp', f'{probe_dir}:{APKTOOL}',
+            'AuthDefaultsAudit', out_dex,
+        ])
+
+    def test_lane_aos_manager_restores_native_is_activate_and_redacts_vid(self) -> None:
+        """验证 _patch_lane_aos_manager 保留原生 isActivate 判断并脱敏 VID/凭证诊断日志。"""
+        fixture = """.class public Lcom/byd/sdk_model_lane/aos/LaneAosManager;
+.super Lcom/autosdk/bussiness/aosmanager/AosManager;
+
+.method private constructor <init>()V
+    .locals 4
+
+    invoke-virtual {v0}, Lcom/autosdk/bussiness/vehicle/PlatformUtils;->getAutoVIN()Ljava/lang/String;
+
+    move-result-object v0
+
+    const/4 v1, 0x1
+
+    new-array v1, v1, [Ljava/lang/Object;
+
+    const/4 v2, 0x0
+
+    aput-object v0, v1, v2
+
+    const-string v2, "LaneAosManager"
+
+    const-string v3, "vid real:{?}"
+
+    invoke-static {v2, v3, v1}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    if-eqz v0, :cond_0
+
+    sput-object v0, Lcom/autosdk/bussiness/aosmanager/AosManager;->VID_TEST:Ljava/lang/String;
+
+    :cond_0
+    return-void
+.end method
+
+.method private initAosManagerWithPara(ZLjava/lang/String;Ljava/lang/String;Lcom/autonavi/gbl/aosclient/observer/ICallBackAuthentication;)I
+    .locals 3
+
+    invoke-virtual {v0, p4}, Lcom/autonavi/gbl/aosclient/model/BLAosInitParam;->setCallback(Lcom/autonavi/gbl/aosclient/observer/ICallBackAuthentication;)V
+
+    const/4 p4, 0x3
+
+    new-array p4, p4, [Ljava/lang/Object;
+
+    const/4 v1, 0x0
+
+    aput-object p3, p4, v1
+
+    const/4 p3, 0x1
+
+    invoke-static {p1}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
+
+    move-result-object p1
+
+    aput-object p1, p4, p3
+
+    const/4 p1, 0x2
+
+    aput-object p2, p4, p1
+
+    const-string p1, "LaneAosManager"
+
+    const-string p2, "auth:{?}  setVid vid:{?}  pid:{?}"
+
+    invoke-static {p1, p2, p4}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    iget-object p1, p0, Lcom/autosdk/bussiness/aosmanager/AosManager;->aosManager:Lcom/autonavi/gbl/aosclient/BLAosServiceManager;
+
+    return v1
+.end method
+
+.method private initAuthenticationService()I
+    .locals 4
+
+    :cond_1
+    sget-boolean v1, Lcom/byd/sdk_model_lane/common/constant/LaneConstant;->isActivate:Z
+
+    if-nez v1, :cond_2
+
+    iget-object v1, p0, Lcom/byd/sdk_model_lane/aos/LaneAosManager;->authenticationService:Lcom/autonavi/gbl/activation/AuthenticationService;
+
+    invoke-virtual {v1}, Lcom/autonavi/gbl/activation/AuthenticationService;->sync()I
+
+    :cond_2
+    return v0
+.end method
+
+.method public onAuthcarTokenError(Lcom/autonavi/gbl/aosclient/model/AuthTokenInfo;)V
+    .locals 4
+
+    invoke-static {p1}, Lcom/autosdk/bussiness/common/utils/GsonUtils;->toJson(Ljava/lang/Object;)Ljava/lang/String;
+
+    move-result-object v0
+
+    const/4 v1, 0x1
+
+    new-array v2, v1, [Ljava/lang/Object;
+
+    const/4 v3, 0x0
+
+    aput-object v0, v2, v3
+
+    const-string v0, "LaneAosManager"
+
+    const-string v3, "onAuthcarTokenError: {?}"
+
+    invoke-static {v0, v3, v2}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    iget-object v0, p1, Lcom/autonavi/gbl/aosclient/model/AuthTokenInfo;->sid:Ljava/lang/String;
+
+    return-void
+.end method
+
+.method public syncAuthRequest()V
+    .locals 3
+
+    iget-object v0, p0, Lcom/byd/sdk_model_lane/aos/LaneAosManager;->authenticationService:Lcom/autonavi/gbl/activation/AuthenticationService;
+
+    if-eqz v0, :cond_0
+
+    sget-boolean v0, Lcom/byd/sdk_model_lane/common/constant/LaneConstant;->isActivate:Z
+
+    if-nez v0, :cond_0
+
+    return-void
+
+    :cond_0
+    return-void
+.end method
+"""
+        patched = patch_smali(fixture, 'smali_classes5/com/byd/sdk_model_lane/aos/LaneAosManager.smali')
+        self.assertNotIn('shouldSkipAuthSync', patched)
+        self.assertEqual(2, patched.count('LaneConstant;->isActivate:Z'))
+        self.assertNotIn('vid real:', patched)
+        self.assertNotIn('setVid vid:', patched)
+        self.assertNotIn('GsonUtils;->toJson', patched)
+        self.assertIn('sput-object v0, Lcom/autosdk/bussiness/aosmanager/AosManager;->VID_TEST:Ljava/lang/String;', patched)
+        self.assertIn('vid present:{?}', patched)
+        self.assertIn('initAos auth:{?} hasVid:{?}', patched)
+        self.assertIn('onAuthcarTokenError status:{?} errorCode:{?}', patched)
+
+    def test_h70_preserves_api30_gps_status_create_and_accept_if_fresh(self) -> None:
+        """验证 _patch_h70 保留 GpsStatus.create API30 回退边界与源 APK 的 acceptIfFresh 时序检查。"""
+        fixture = """.class public Lspi/h70;
+.super Ljava/lang/Object;
+
+.method public m(Landroid/location/GnssStatus;I)V
+    .locals 9
+
+    :cond_0
+    sget v0, Landroid/os/Build$VERSION;->SDK_INT:I
+
+    const/16 v1, 0x1e
+
+    if-lt v0, v1, :cond_1
+
+    invoke-static {p1, p2}, Landroid/location/GpsStatus;->create(Landroid/location/GnssStatus;I)Landroid/location/GpsStatus;
+
+    move-result-object p1
+
+    :cond_1
+    return-void
+.end method
+
+.method public n(Landroid/location/Location;Z)V
+    .locals 9
+
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v1
+
+    const-wide/16 v5, 0x3e8
+
+    rem-long/2addr v1, v5
+
+    long-to-int v1, v1
+
+    iput v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->millisecond:I
+
+    const/16 v1, 0x9
+
+    iput v1, v0, Lcom/autonavi/gbl/pos/model/LocGnss;->num:I
+
+    return-void
+.end method
+
+.method public portableOnLocationChangedInternal(Landroid/location/Location;)V
+    .locals 5
+
+    :cond_0
+    invoke-static {p1}, Lcom/autonavi/portable/PortableSpeed;->acceptIfFresh(Landroid/location/Location;)Z
+
+    move-result v1
+
+    if-nez v1, :cond_1
+
+    return-void
+
+    :cond_1
+    invoke-static {}, Lcom/autonavi/portable/PortableLaneRecovery;->onGpsAvailable()V
+
+    invoke-static {}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getInstance()Lcom/autosdk/bussiness/vehicle/BydAutoHub;
+
+    move-result-object v1
+
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/BydAutoHub;->getBydAutoSpeed()Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;
+
+    move-result-object v1
+
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V
+
+    return-void
+.end method
+"""
+        patched = patch_smali(fixture, 'smali_classes10/spi/h70.smali')
+        self.assertIn('LaneDefaults;->dispatchGnssStatus(Landroid/location/GnssStatus;)Z', patched)
+        self.assertIn('const/16 v1, 0x1e', patched)
+        self.assertNotIn('const/16 v1, 0x18', patched)
+        self.assertIn('Landroid/location/Location;->getTime()J', patched)
+        self.assertIn('LaneDefaults;->resolveUsedSatellites(Landroid/location/Location;)I', patched)
+        self.assertIn('if-nez v1, :cond_1\n\n    return-void', patched)
+
     def test_real_apk_anchors_and_dex_reassembly(self) -> None:
         input_apk = PROJECT / INPUT_REL
         if not input_apk.is_file():
@@ -216,7 +576,8 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
 
         self.assertEqual(INPUT_SHA256, digest(input_apk))
 
-        tmp_dir = Path(os.environ.get('LANEGUIDE_TEST_TMP', '/tmp/nav-carbon/laneguide-fix-unittest')).resolve()
+        tmp_root = Path(os.environ.get('LANEGUIDE_TEST_TMP', '/tmp/nav-carbon/laneguide-fix-unittest')).resolve()
+        tmp_dir = tmp_root / 'real-apk'
         reset_tmp_dir(tmp_dir)
         dextool_cp = f'{ensure_dextool(tmp_dir / "dextool")}:{APKTOOL}'
 
@@ -270,17 +631,37 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         self.assertEqual(1, pa3b.count('SharePreferenceKeyEnum;->laneOpen'))
 
         aos = (decoded_root / 'smali_classes5/com/byd/sdk_model_lane/aos/LaneAosManager.smali').read_text(encoding='utf-8')
-        self.assertEqual(2, aos.count('LaneDefaults;->shouldSkipAuthSync()Z'))
+        self.assertNotIn('shouldSkipAuthSync', aos)
+        self.assertNotIn('vid real:', aos)
+        self.assertNotIn('setVid vid:', aos)
+        self.assertNotIn('GsonUtils;->toJson', aos)
+        self.assertIn('vid present:{?}', aos)
+        self.assertIn('initAos auth:{?} hasVid:{?}', aos)
+        error = aos.split('.method public onAuthcarTokenError(', 1)[1].split('.end method', 1)[0]
+        # v1 remains the original boolean true used by the unchanged SID branch.
+        before_branch = error.split('if-eq p1, v1, :cond_2', 1)
+        self.assertEqual(2, len(before_branch))
+        self.assertIn('const/4 v1, 0x1', before_branch[0])
+        self.assertNotRegex(before_branch[0].rsplit('const/4 v1, 0x1', 1)[1],
+                            r'(?m)^    (?:move|const|iget|sget)[^ ]* v1\b')
+        self.assertIn('onAuthcarTokenError status:{?} errorCode:{?}', aos)
+        self.assertGreaterEqual(aos.count('LaneConstant;->isActivate:Z'), 5)
+
         ld = (decoded_root / 'smali_classes16/com/autonavi/portable/LaneDefaults.smali').read_text(encoding='utf-8')
         self.assertIn('authState real=', ld)
-        self.assertIn('realVerified=false', ld)
+        self.assertIn('const/16 v1, 0x18', ld)
+        self.assertNotIn('realVerified', ld)
+        self.assertNotIn('cloud lane data still unverified', ld)
+        self.assertNotIn('laneNaviEnable', ld)
+        self.assertNotIn('shouldSkipAuthSync', ld)
 
         h70 = (decoded_root / 'smali_classes10/spi/h70.smali').read_text(encoding='utf-8')
         self.assertIn('dispatchGnssStatus', h70)
-        self.assertIn('const/16 v1, 0x18', h70)
+        self.assertIn('const/16 v1, 0x1e', h70)
+        self.assertNotIn('const/16 v1, 0x18', h70)
         self.assertIn('Landroid/location/Location;->getTime()J', h70)
         self.assertIn('resolveUsedSatellites', h70)
-        self.assertNotIn('if-nez v1, :cond_1\n\n    return-void', h70)
+        self.assertIn('if-nez v1, :cond_1\n\n    return-void', h70)
 
         sensor = (decoded_root / 'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali').read_text(encoding='utf-8')
         self.assertIn('.method public setTempToGaoDe()Z\n    .locals 1\n\n    const/4 v0, 0x0\n\n    return v0\n.end method', sensor)

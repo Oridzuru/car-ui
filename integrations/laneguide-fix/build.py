@@ -193,7 +193,7 @@ def build(output_path: Path | None = None) -> Path:
     # 1. 编译修补后的二进制 AndroidManifest.xml
     compiled_manifest, manifest_stats = compile_patched_manifest(input_apk, TMP_ROOT)
 
-    # 2. 仅对包含目标类的 6 个 DEX 进行反汇编、精确打补丁与重编译，其余 11 个 DEX 原字节保留
+    # 2. 仅对包含目标类的 DEX 进行反汇编、精确打补丁与重编译，其余 DEX 原字节保留
     smali_work = TMP_ROOT / 'smali_work'
     dex_out_dir = TMP_ROOT / 'rebuilt_dex'
     smali_work.mkdir(parents=True, exist_ok=True)
