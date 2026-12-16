@@ -86,13 +86,36 @@ final class LegacyStyle {
   if(current instanceof Activity)return current==activity;
   return !view.isAttachedToWindow();
  }
- static int dimension(Activity activity,String name,int fallback){int id=activity.getResources().getIdentifier(name,"dimen","android");return id==0?fallback:activity.getResources().getDimensionPixelSize(id);}
+ /** 缓存 NavBarService.u1 反射字段与系统栏资源 ID，避免 onMeasure 期间反复反射。 */
+ private static volatile boolean navServiceResolved;
+ private static volatile Field navServiceInstanceField;
+ private static int cachedStatusBarResId=-1,cachedNavBarResId=-1;
+ private static Object navBarService(){
+  if(!navServiceResolved){
+   synchronized(LegacyStyle.class){
+    if(!navServiceResolved){
+     try{navServiceInstanceField=Class.forName("com.xy.launcher.NavBarService").getField("u1");}catch(Exception ignored){navServiceInstanceField=null;}
+     // 静态反射字段赋值完毕后再发布已解析标记，防止多线程读到未初始化字段。
+     navServiceResolved=true;
+    }
+   }
+  }
+  if(navServiceInstanceField==null)return null;
+  try{return navServiceInstanceField.get(null);}catch(Exception ignored){return null;}
+ }
+ static int dimension(Activity activity,String name,int fallback){
+  int id;
+  if("status_bar_height".equals(name)){if(cachedStatusBarResId<0)cachedStatusBarResId=activity.getResources().getIdentifier(name,"dimen","android");id=cachedStatusBarResId;}
+  else if("navigation_bar_height".equals(name)){if(cachedNavBarResId<0)cachedNavBarResId=activity.getResources().getIdentifier(name,"dimen","android");id=cachedNavBarResId;}
+  else id=activity.getResources().getIdentifier(name,"dimen","android");
+  return id==0?fallback:activity.getResources().getDimensionPixelSize(id);
+ }
  static int[] safeInsets(Activity activity,View view){
   int top=0,bottom=0,left=0,right=0;
   WindowInsets insets=view.getRootWindowInsets();
   if(insets!=null){top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();left=insets.getSystemWindowInsetLeft();right=insets.getSystemWindowInsetRight();}
-  // 原版顶部触摸拦截层高 50dp，仅看系统状态栏高度会低估其拦截范围。
-  try{if(Class.forName("com.xy.launcher.NavBarService").getField("u1").get(null)!=null){float density=activity.getResources().getDisplayMetrics().density;top=Math.max(top,Math.max(Math.round(50*density),dimension(activity,"status_bar_height",Math.round(24*density))));bottom=Math.max(bottom,dimension(activity,"navigation_bar_height",Math.round(48*density)));}}catch(Exception ignored){}
+  // 原版顶部触摸拦截层高 50dp、底栏车控条高 56dp，按较大值留出安全边距防止压盖底部指示器。
+  if(navBarService()!=null){float density=activity.getResources().getDisplayMetrics().density;top=Math.max(top,Math.max(Math.round(50*density),dimension(activity,"status_bar_height",Math.round(24*density))));bottom=Math.max(bottom,Math.max(Math.round(56*density),dimension(activity,"navigation_bar_height",Math.round(48*density))));}
   return new int[]{left,top,right,bottom};
  }
 }

@@ -10,7 +10,12 @@ final class ExternalLaunch {
  static final long FULLSCREEN_RECHECK_MS=4000L;
  private final Context context;private final boolean oneshot;
  private final Handler main=new Handler(Looper.getMainLooper());
- private final ExecutorService worker=Executors.newSingleThreadExecutor();private final SessionState state=new SessionState();
+ private final ExecutorService worker=createIdleWorker();private final SessionState state=new SessionState();
+ private static ExecutorService createIdleWorker(){
+  ThreadPoolExecutor pool=new ThreadPoolExecutor(1,1,30L,TimeUnit.SECONDS,new LinkedBlockingQueue<>());
+  pool.allowCoreThreadTimeOut(true);
+  return pool;
+ }
  private LegacyPip.Lease lease;private boolean closed;
  ExternalLaunch(Context context){this(context,false);}
  private ExternalLaunch(Context context,boolean oneshot){this.context=context;this.oneshot=oneshot;}
@@ -30,7 +35,7 @@ final class ExternalLaunch {
    if(!success)release();
    else if(!ownerVisible)state.desktopStopped();
    else main.postDelayed(()->{if(!closed&&state.fullscreenStalled(ticket)){state.cancelFullscreen();release();}},FULLSCREEN_STOP_TIMEOUT_MS);
-  });});
+  });if(oneshot)worker.shutdown();});
  }
  void stopped(){state.desktopStopped();if(!state.fullscreen())release();}
  boolean returned(){if(!state.desktopReturned())return false;release();return true;}

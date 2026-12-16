@@ -26,7 +26,7 @@ public class FullscreenTest {
  private ExecutorService worker()throws Exception{return (ExecutorService)field(host,"worker");}
  private void drain()throws Exception{worker().submit(()->{}).get(3,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();}
  @Before public void setup()throws Exception{harness=new DesktopTest();harness.setup();LegacyPip.desktopReturned(harness.activity);host=new AppHost(harness.activity);SurfaceView s=(SurfaceView)host.getChildAt(0);owned=org.robolectric.shadow.api.Shadow.extract(s);s.layout(0,0,200,100);host.select(Policy.CLONE);drain();assertTrue(host.isStarted());o.na.commands.clear();}
- @After public void cleanup(){if(host!=null)host.close();if(owned!=null){owned.surface.release();owned.texture.release();}if(harness!=null)harness.cleanup();}
+ @After public void cleanup(){if(host!=null)host.close();if(owned!=null){owned.surface.release();owned.texture.release();}if(harness!=null){LegacyPip.mode(harness.activity,false);LegacyPip.desktopReturned(harness.activity);LegacyPip.restoreBarsIfHidden();harness.cleanup();}}
  @Test public void layoutActivationCannotCancelPendingFullscreen()throws Exception{
   CountDownLatch release=new CountDownLatch(1);worker().execute(()->{try{release.await();}catch(InterruptedException ignored){}});
   try{int[] launched={0};host.openFullscreen(()->launched[0]++);host.setActive(true);release.countDown();drain();assertEquals(1,launched[0]);assertTrue("no virtual-screen launch during full-screen handoff",o.na.commands.isEmpty());}finally{release.countDown();}
@@ -48,23 +48,23 @@ public class FullscreenTest {
  private boolean legacyAllowed()throws Exception{return (Boolean)Class.forName("com.xy.launcher.mode2.LegacyPip").getMethod("allowed",Context.class).invoke(null,harness.activity);}
  @Test public void legacyHostingIsPausedInModernModeAndRestoredInClassicWithoutEditingSettings()throws Exception{
   harness.activity.getSharedPreferences("launcher_prefs",0).edit().putBoolean("pip_enabled",true).putBoolean("floating_window_enabled",true).putBoolean("pip_last_visible",true).commit();modern();assertFalse(legacyAllowed());
-  control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);settleDesktop();assertTrue(legacyAllowed());
+  chooseClassic();settleDesktop();assertTrue(legacyAllowed());
   for(String key:new String[]{"pip_enabled","floating_window_enabled","pip_last_visible"})assertTrue("keep old setting "+key,harness.activity.getSharedPreferences("launcher_prefs",0).getBoolean(key,false));
  }
  @Test public void legacyWorkerCannotLaunchWhileModernAndNeverForceStopsMap()throws Exception{
   modern();Class<?> type=Class.forName("com.xy.launcher.mode2.LegacyPip");Method exec=type.getMethod("execAdbCmd",String.class,int.class);o.na.commands.clear();exec.invoke(null,"am start-activity -W --display 8 -n com.autonavi.amapautoclone/com.autonavi.amapauto.MainMapActivity",7000);assertTrue(o.na.commands.isEmpty());
-  control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);settleDesktop();
+  chooseClassic();settleDesktop();
   exec.invoke(null,"am force-stop com.autonavi.amapautoclone",3000);assertTrue(o.na.commands.isEmpty());exec.invoke(null,"am start-activity -S -W --display 8 -n com.autonavi.amapautoclone/com.autonavi.amapauto.MainMapActivity",7000);assertEquals(1,o.na.commands.size());assertFalse(o.na.commands.get(0).contains("-S "));exec.invoke(null,"am force-stop example.player",3000);assertEquals("am force-stop example.player",o.na.commands.get(1));
  }
- @Test public void headerTaskButtonsPrecedeWallpaperAndHaveSeparateTouchTargets(){modern();View min=control("最小化智UI"),exit=control("退出智UI"),wall=control("随机壁纸");assertSame(min.getParent(),wall.getParent());ViewGroup row=(ViewGroup)wall.getParent();assertTrue(row.indexOfChild(min)<row.indexOfChild(exit));assertTrue(row.indexOfChild(exit)<row.indexOfChild(wall));assertTrue(min.getLayoutParams().height>=44*harness.activity.getResources().getDisplayMetrics().density);
+ @Test public void headerTaskButtonsKeepCompactOrderAndSeparateTouchTargets(){modern();View wall=control("随机壁纸"),settings=control("设置"),min=control("最小化智UI");assertSame(wall.getParent(),min.getParent());ViewGroup row=(ViewGroup)wall.getParent();assertTrue(row.indexOfChild(wall)<row.indexOfChild(settings));assertTrue(row.indexOfChild(settings)<row.indexOfChild(min));assertTrue(min.getLayoutParams().height>=44*harness.activity.getResources().getDisplayMetrics().density);
   View content=harness.activity.findViewById(android.R.id.content);content.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));content.layout(0,0,1920,1080);float density=harness.activity.getResources().getDisplayMetrics().density;
-  for(View slot:new View[]{min,exit,wall}){assertTrue(slot instanceof FrameLayout);View glyph=((FrameLayout)slot).getChildAt(0);assertTrue("smaller visible button",glyph.getWidth()<=32*density);assertEquals("glyph vertically centered",slot.getHeight()/2f,glyph.getTop()+glyph.getHeight()/2f,1f);assertEquals("touch target vertically centered",row.getHeight()/2f,slot.getTop()+slot.getHeight()/2f,1f);}
-  assertTrue("space between neighboring buttons",exit.getLeft()-min.getRight()>=3*density);assertTrue(wall.getLeft()-exit.getRight()>=3*density);
+  for(View slot:new View[]{wall,settings,min}){assertTrue(slot instanceof FrameLayout);View glyph=((FrameLayout)slot).getChildAt(0);assertTrue("compact visual glyph",glyph.getWidth()<=36*density);assertEquals("glyph vertically centered",slot.getHeight()/2f,glyph.getTop()+glyph.getHeight()/2f,1f);assertEquals("touch target vertically centered",row.getHeight()/2f,slot.getTop()+slot.getHeight()/2f,1f);}
+  assertTrue("no overlap between header slots",settings.getLeft()>=wall.getRight()&&min.getLeft()>=settings.getRight());
  }
  @Test public void minimizeOnlyBackgroundsLauncherTask(){modern();control("最小化智UI").performClick();assertFalse(harness.activity.isFinishing());assertTrue(((TaskActivity)org.robolectric.shadow.api.Shadow.extract(harness.activity)).moved);assertTrue(o.na.commands.isEmpty());}
  private void installHome(){PackageInfo pkg=new PackageInfo();pkg.packageName="com.android.launcher3";pkg.applicationInfo=new ApplicationInfo();pkg.applicationInfo.packageName=pkg.packageName;Shadows.shadowOf(harness.activity.getPackageManager()).installPackage(pkg);ResolveInfo r=new ResolveInfo();r.activityInfo=new ActivityInfo();r.activityInfo.packageName=pkg.packageName;r.activityInfo.name=pkg.packageName+".Launcher";r.activityInfo.applicationInfo=pkg.applicationInfo;Shadows.shadowOf(harness.activity.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),r);}
- @Test public void exitOpensOtherHomeAndFinishesOnlyLauncherTask(){installHome();modern();control("退出智UI").performClick();Intent intent=Shadows.shadowOf(harness.activity).getNextStartedActivity();assertNotNull(intent);assertEquals("com.android.launcher3",intent.getComponent().getPackageName());assertTrue(harness.activity.isFinishing());assertTrue(o.na.commands.isEmpty());}
- @Test public void exitWithoutOtherHomeKeepsLauncherUsable(){modern();control("退出智UI").performClick();assertFalse(harness.activity.isFinishing());}
+ @Test public void exitOpensOtherHomeAndFinishesOnlyLauncherTask(){installHome();modern();control("最小化智UI").performLongClick();Intent intent=Shadows.shadowOf(harness.activity).getNextStartedActivity();assertNotNull(intent);assertEquals("com.android.launcher3",intent.getComponent().getPackageName());assertTrue(harness.activity.isFinishing());assertTrue(o.na.commands.isEmpty());}
+ @Test public void exitWithoutOtherHomeKeepsLauncherUsable(){modern();control("最小化智UI").performLongClick();assertFalse(harness.activity.isFinishing());}
  @Test public void failedFullscreenReleasesLeaseAndRestoresEmbedding()throws Exception{
   int[] failures={0};host.openFullscreenChecked(()->false,()->{failures[0]++;host.setActive(true);});drain();drain();assertEquals(1,failures[0]);assertTrue(host.isStarted());assertTrue(legacyAllowed());assertEquals(1,o.na.commands.size());
  }
@@ -82,13 +82,13 @@ public class FullscreenTest {
  public static class FocusTarget {int focused;public void Ή(int display){focused=display;}}
  private Object legacyCall(String name,Class<?>[] signature,Object...args)throws Exception{return Class.forName("com.xy.launcher.mode2.LegacyPip").getMethod(name,signature).invoke(null,args);}
  @Test public void delayedLegacyShowChecksOwnershipWhenItRuns()throws Exception{
-  Class<?> type=Class.forName("com.xy.launcher.mode2.LegacyPip");int[] calls={0};com.xy.launcher.NavBarService owner=new com.xy.launcher.NavBarService();owner.ϛ=true;Runnable callback=(Runnable)type.getMethod("guard",Object.class,Runnable.class).invoke(null,owner,(Runnable)()->calls[0]++);modern();callback.run();assertEquals(0,calls[0]);assertFalse("dropped continuation must clear original pending-show latch",owner.ϛ);control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);settleDesktop();callback.run();assertEquals(1,calls[0]);
+  Class<?> type=Class.forName("com.xy.launcher.mode2.LegacyPip");int[] calls={0};com.xy.launcher.NavBarService owner=new com.xy.launcher.NavBarService();owner.ϛ=true;Runnable callback=(Runnable)type.getMethod("guard",Object.class,Runnable.class).invoke(null,owner,(Runnable)()->calls[0]++);modern();callback.run();assertEquals(0,calls[0]);assertFalse("dropped continuation must clear original pending-show latch",owner.ϛ);chooseClassic();settleDesktop();callback.run();assertEquals(1,calls[0]);
  }
  @Test public void queuedRecoveryAndHomeAreBlockedButCleanupRemainsAllowed()throws Exception{
   modern();for(int kind:new int[]{3,5,10,15,-1})assertEquals(false,legacyCall("callbackAllowed",new Class<?>[]{Context.class,int.class},harness.activity,kind));for(int kind:new int[]{0,1,2,4,6,7,8,9})assertEquals(true,legacyCall("callbackAllowed",new Class<?>[]{Context.class,int.class},harness.activity,kind));
  }
  @Test public void oldWorkerCannotRefocusMapAfterOwnershipChanged()throws Exception{
-  FocusTarget target=new FocusTarget();modern();legacyCall("focus",new Class<?>[]{Object.class,int.class},target,8);assertEquals(0,target.focused);control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);settleDesktop();legacyCall("focus",new Class<?>[]{Object.class,int.class},target,8);assertEquals(8,target.focused);
+  FocusTarget target=new FocusTarget();modern();legacyCall("focus",new Class<?>[]{Object.class,int.class},target,8);assertEquals(0,target.focused);chooseClassic();settleDesktop();legacyCall("focus",new Class<?>[]{Object.class,int.class},target,8);assertEquals(8,target.focused);
  }
  @Test public void coldClassicFullscreenAlsoHoldsLegacyOwnershipUntilReturn()throws Exception{
   Method install=DesktopTest.class.getDeclaredMethod("installCloneLauncher");install.setAccessible(true);install.invoke(harness);assertTrue(MapBridge.open(harness.activity,Policy.CLONE));assertFalse(legacyAllowed());
@@ -102,17 +102,20 @@ public class FullscreenTest {
  public static class LegacyManager {public boolean Θ=true;public long Π=android.os.SystemClock.uptimeMillis();int recoveries;public void Ο(){if(android.os.SystemClock.uptimeMillis()-Π>=2500){Π=android.os.SystemClock.uptimeMillis();recoveries++;}}}
  @Test public void switchingClassicRecoversOnlyExistingVisibleLegacyManagerAfterModernCommands()throws Exception{
   LegacyManager manager=new LegacyManager();com.xy.launcher.NavBarService service=new com.xy.launcher.NavBarService();service.β=manager;com.xy.launcher.NavBarService.u1=service;
-  try{modern();control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);assertEquals(0,manager.recoveries);settleDesktop();assertEquals(1,manager.recoveries);
+  try{modern();chooseClassic();assertEquals(0,manager.recoveries);settleDesktop();assertEquals(1,manager.recoveries);
    manager.Θ=false;Class.forName("com.xy.launcher.mode2.LegacyPip").getDeclaredMethod("restoreVisible",Context.class).invoke(null,harness.activity);assertEquals(1,manager.recoveries);
   }finally{com.xy.launcher.NavBarService.u1=null;}
  }
- @Test public void classicTransitionMarksModernStartedTaskStale()throws Exception{
-  modern();Field entries=ModernDesktop.class.getDeclaredField("instances");entries.setAccessible(true);Object ui=((java.util.Map<?,?>)entries.get(null)).get(harness.activity);AppHost map=(AppHost)field(ui,"mapHost");SessionState state=(SessionState)field(map,"state");assertTrue(state.finish(state.begin(),true));
-  control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);settleDesktop();assertFalse(state.started());assertTrue(state.begin()>=0);
+ @Test public void classicTransitionKeepsDisplayAliveUntilHibernateAndReclaimsOnLegacyReturn()throws Exception{
+  modern();Field entries=ModernDesktop.class.getDeclaredField("instances");entries.setAccessible(true);ModernDesktop ui=(ModernDesktop)((java.util.Map<?,?>)entries.get(null)).get(harness.activity);AppHost map=(AppHost)field(ui,"mapHost");SessionState state=(SessionState)field(map,"state");assertTrue(state.finish(state.begin(),true));
+  chooseClassic();settleDesktop();assertTrue("Page 0 切回不立即销毁第 2 页显示区会话，保持毫秒级切回",state.started());
+  // 若用户在第 1 页激活了旧版画中画抢走地图，滑回第 2 页后自动 reclaimTask 重新夺回。
+  LegacyPip.markLegacyActivated();ui.switchToPage(1,false);assertFalse("旧画中画抢占后滑回第 2 页应触发 reclaimTask 重置会话",state.started());
  }
 
  private Object desktop()throws Exception{Field entries=ModernDesktop.class.getDeclaredField("instances");entries.setAccessible(true);return ((java.util.Map<?,?>)entries.get(null)).get(harness.activity);}
- private void chooseClassic(){control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);}
+ private void chooseClassic(){try{((ModernDesktop)desktop()).switchToPage(0,false);}catch(Exception e){throw new RuntimeException(e);}}
+ private void chooseModern(){try{((ModernDesktop)desktop()).switchToPage(1,false);}catch(Exception e){throw new RuntimeException(e);}}
  private void cloneDesktop()throws Exception{Method install=DesktopTest.class.getDeclaredMethod("installCloneLauncher");install.setAccessible(true);install.invoke(harness);harness.activity.getSharedPreferences("mode2_prefs",0).edit().putString("map_package",Policy.CLONE).commit();modern();}
  private CountDownLatch block(ExecutorService queue){CountDownLatch release=new CountDownLatch(1);queue.execute(()->{try{release.await();}catch(InterruptedException ignored){}});return release;}
  @Test public void switchingClassicCancelsQueuedFullscreenRatherThanOpeningMapLater()throws Exception{
@@ -135,7 +138,7 @@ public class FullscreenTest {
   modern();assertTrue("normal startup return HOME remains available",homeAllowed(3));control("最小化智UI").performClick();assertFalse("old delayed HOME cannot undo minimize",homeAllowed(3));for(int kind:new int[]{0,1,2})assertTrue("unrelated original worker preserved",homeAllowed(kind));ModernDesktop.resumed(harness.activity);assertTrue(homeAllowed(3));
  }
  @Test public void exitBlocksDelayedAutostartHomeAfterTaskDestroyed()throws Exception{
-  installHome();modern();control("退出智UI").performClick();assertTrue(harness.activity.isFinishing());ModernDesktop.destroyed(harness.activity);assertFalse("service callback must not recreate an exited task",homeAllowed(3));
+  installHome();modern();control("最小化智UI").performLongClick();assertTrue(harness.activity.isFinishing());ModernDesktop.destroyed(harness.activity);assertFalse("service callback must not recreate an exited task",homeAllowed(3));
  }
  @Test public void classicFullscreenProtectionSurvivesOwnerDestructionUntilExplicitReturn()throws Exception{
   Method install=DesktopTest.class.getDeclaredMethod("installCloneLauncher");install.setAccessible(true);install.invoke(harness);MapBridge.open(harness.activity,Policy.CLONE);settleDesktop();ModernDesktop.stopped(harness.activity);ModernDesktop.destroyed(harness.activity);assertFalse("surviving original service must not pull fullscreen map back",legacyAllowed());
@@ -143,7 +146,7 @@ public class FullscreenTest {
  }
  @Test public void pendingMapFullscreenCannotUndoMinimizeOrExit()throws Exception{
   cloneDesktop();installHome();ExecutorService queue=(ExecutorService)field(field(desktop(),"mapHost"),"worker");
-  for(String button:new String[]{"最小化智UI","退出智UI"}){CountDownLatch release=block(queue);try{control("全屏打开").performClick();control(button).performClick();Intent home=Shadows.shadowOf(harness.activity).getNextStartedActivity();if(home!=null)assertEquals("com.android.launcher3",home.getComponent().getPackageName());release.countDown();settleDesktop();assertNull("queued fullscreen must not override "+button,Shadows.shadowOf(harness.activity).getNextStartedActivity());if(button.equals("最小化智UI"))ModernDesktop.resumed(harness.activity);}finally{release.countDown();}}
+  for(boolean doExit:new boolean[]{false,true}){CountDownLatch release=block(queue);try{control("全屏打开").performClick();if(doExit)control("最小化智UI").performLongClick();else control("最小化智UI").performClick();Intent home=Shadows.shadowOf(harness.activity).getNextStartedActivity();if(home!=null)assertEquals("com.android.launcher3",home.getComponent().getPackageName());release.countDown();settleDesktop();assertNull("queued fullscreen must not override "+(doExit?"退出智UI":"最小化智UI"),Shadows.shadowOf(harness.activity).getNextStartedActivity());if(!doExit)ModernDesktop.resumed(harness.activity);}finally{release.countDown();}}
  }
  @Test public void classicChoiceAlsoCancelsUnmatchedExternalFullscreen()throws Exception{
   cloneDesktop();ExecutorService queue=(ExecutorService)field(field(desktop(),"externalLaunch"),"worker");CountDownLatch release=block(queue);int[] opened={0};
@@ -151,7 +154,7 @@ public class FullscreenTest {
  }
  @Test public void modernChoiceSupersedesQueuedClassicFullscreen()throws Exception{
   Method install=DesktopTest.class.getDeclaredMethod("installCloneLauncher");install.setAccessible(true);install.invoke(harness);ModernDesktop.resumed(harness.activity);ExecutorService queue=(ExecutorService)field(field(desktop(),"externalLaunch"),"worker");CountDownLatch release=block(queue);
-  try{MapBridge.open(harness.activity,Policy.CLONE);control("桌面模式").performClick();org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,1,1);release.countDown();settleDesktop();assertNull("old fullscreen must not override modern desktop choice",Shadows.shadowOf(harness.activity).getNextStartedActivity());}finally{release.countDown();}
+  try{MapBridge.open(harness.activity,Policy.CLONE);chooseModern();release.countDown();settleDesktop();assertNull("old fullscreen must not override modern desktop choice",Shadows.shadowOf(harness.activity).getNextStartedActivity());}finally{release.countDown();}
  }
  @Test public void originalPipCloseCannotSendHomeDuringFullscreen()throws Exception{
   try{legacyCall("closeHome",new Class<?>[]{Context.class,Intent.class},harness.activity,new Intent("test.original.home"));}catch(NoSuchMethodException missing){fail("old PiP close HOME lacks ownership protection");}
@@ -187,7 +190,7 @@ public class FullscreenTest {
   service.ή=vehicle;service.α=quick;service.ό=true;service.l1=new View(harness.activity);com.xy.launcher.NavBarService.u1=service;
   try{
    modern();
-   control("退出智UI").performClick();
+   control("最小化智UI").performLongClick();
    assertTrue("退出智UI后必须隐藏原版底栏与顶栏",LegacyPip.barsHidden());
    assertTrue("退出必须触发 NavBarService.Κ() 同步栏显隐",service.barSyncs>=1);
    assertNull("退出必须清空车控容器引用避免悬浮窗失灵",vehicle.ͱ);
@@ -258,13 +261,85 @@ public class FullscreenTest {
  }
  @Test public void oneshotBackgroundLaunchRetainsProtectionAndShutsDownWorker()throws Exception{
   ExternalLaunch bg=ExternalLaunch.oneshot(harness.activity);
-  bg.open(Policy.CLONE,()->true,false);
-  ExecutorService queue=(ExecutorService)field(bg,"worker");
-  assertTrue("后台一次性启动完成后应自动关闭线程池",queue.awaitTermination(3,TimeUnit.SECONDS));
-  Shadows.shadowOf(Looper.getMainLooper()).idle();
-  assertFalse("后台全屏启动成功后应交接 retainedFullscreen 保护",legacyAllowed());
-  assertTrue("后台全屏完成后不应残留 Lease",LegacyPip.desktopReturned(harness.activity));
-  assertTrue("返回桌面后保护可正常解除",legacyAllowed());
+  try{
+   bg.open(Policy.CLONE,()->true,false);
+   ExecutorService queue=(ExecutorService)field(bg,"worker");
+   assertTrue("后台一次性启动完成后应自动关闭线程池",queue.awaitTermination(3,TimeUnit.SECONDS));
+   Shadows.shadowOf(Looper.getMainLooper()).idle();
+   assertFalse("后台全屏启动成功后应交接 retainedFullscreen 保护",legacyAllowed());
+   assertTrue("后台全屏完成后不应残留 Lease",LegacyPip.desktopReturned(harness.activity));
+   assertTrue("返回桌面后保护可正常解除",legacyAllowed());
+  }finally{bg.close();}
+ }
+
+ /** 后台切回静默复核期间必须保持 started=true 绝不吞触摸，仅复核失败时才回退重置。 */
+ @Test public void silentRecheckKeepsTouchInteractiveAndRetriesOnlyOnFailure()throws Exception{
+  int[] touchTransacts={0};
+  Field inj=AppHost.class.getDeclaredField("injector");inj.setAccessible(true);
+  inj.set(host,new Binder(){@Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags){if(code==2)touchTransacts[0]++;if(reply!=null)reply.writeNoException();return true;}});
+  CountDownLatch release=block(worker());
+  try{
+   host.desktopStopped();host.setActive(false);host.setActive(true);
+   assertTrue("静默复核排队期间必须保持 started=true",host.isStarted());
+   MotionEvent down=MotionEvent.obtain(10,10,MotionEvent.ACTION_DOWN,40,40,0);
+   MotionEvent up=MotionEvent.obtain(10,30,MotionEvent.ACTION_UP,40,40,0);
+   try{
+    host.onTouch(host.getChildAt(0),down);host.onTouch(host.getChildAt(0),up);
+    assertTrue("静默复核期间触摸必须立即直通注入",touchTransacts[0]>=2);
+   }finally{down.recycle();up.recycle();}
+   release.countDown();drain();
+   assertEquals("后台切回仍须完成一次静默复核",1,o.na.commands.size());
+   assertTrue(host.isStarted());
+  }finally{release.countDown();}
+
+  // 复核失败时才回退清除 started 并进入重试/错误流。
+  String savedResult=o.na.result;
+  try{
+   o.na.result="Error: display missing";
+   host.desktopStopped();host.setActive(false);host.setActive(true);drain();
+   assertFalse("后台静默复核失败后必须清除 started 触发重试或报错",host.isStarted());
+  }finally{o.na.result=savedResult;}
+ }
+
+ /** 未开启旧版画中画时普通双页往返不得误触 reclaimTask 重拉地图；真实恢复旧 PiP 后才触发夺回。 */
+ @Test public void ordinaryPageSwitchWithoutLegacyPipDoesNotTriggerReclaimTask()throws Exception{
+  com.xy.launcher.NavBarService.u1=null;
+  cloneDesktop();
+  AppHost map=(AppHost)field(desktop(),"mapHost");
+  SurfaceView s=(SurfaceView)map.getChildAt(0);s.layout(0,0,400,200);map.surfaceChanged(s.getHolder(),0,400,200);
+  settleDesktop();
+  assertTrue("切换前虚拟屏与地图应已启动",map.displayId()>=0&&map.isStarted());
+  o.na.commands.clear();
+
+  chooseClassic();settleDesktop();
+  assertTrue("切回第 1 页应放行旧版权限查询且不误置激活标记",legacyAllowed());
+  chooseModern();settleDesktop();
+  assertTrue("无旧 PiP 普通滑回第 2 页必须保留 started=true",map.isStarted());
+  assertTrue("无旧 PiP 普通滑回第 2 页不得触发 reclaimTask 重拉 ADB",o.na.commands.isEmpty());
+
+  // 开启真实旧 PiP 并在第 1 页恢复后，再滑回第 2 页应准确触发 reclaimTask 夺回地图。
+  LegacyManager manager=new LegacyManager();
+  com.xy.launcher.NavBarService service=new com.xy.launcher.NavBarService();service.β=manager;com.xy.launcher.NavBarService.u1=service;
+  try{
+   chooseClassic();settleDesktop();
+   assertEquals(1,manager.recoveries);
+   o.na.commands.clear();
+   chooseModern();settleDesktop();
+   assertEquals("第 1 页真实恢复旧 PiP 后滑回第 2 页须触发 reclaimTask 重拉",1,o.na.commands.size());
+   assertTrue(map.isStarted());
+  }finally{com.xy.launcher.NavBarService.u1=null;}
+ }
+
+ /** 车道导航虚拟屏启动与快捷导航复用 MapBridge，绕过 EmptyJumpActivity 直达 MainActivity。 */
+ @Test public void laneGuideComponentBypassesEmptyJumpActivity()throws Exception{
+  PackageInfo pi=new PackageInfo();pi.packageName=Policy.LANE_GUIDE;pi.applicationInfo=new ApplicationInfo();pi.applicationInfo.packageName=Policy.LANE_GUIDE;
+  org.robolectric.shadows.ShadowPackageManager spm=Shadows.shadowOf(harness.activity.getPackageManager());
+  spm.installPackage(pi);
+  ResolveInfo jump=new ResolveInfo();jump.activityInfo=new ActivityInfo();jump.activityInfo.packageName=Policy.LANE_GUIDE;jump.activityInfo.name="com.byd.automap.activity.EmptyJumpActivity";jump.activityInfo.applicationInfo=pi.applicationInfo;
+  spm.addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(Policy.LANE_GUIDE),jump);
+  ResolveInfo main=new ResolveInfo();main.activityInfo=new ActivityInfo();main.activityInfo.packageName=Policy.LANE_GUIDE;main.activityInfo.name="com.byd.automap.activity.MainActivity";main.activityInfo.applicationInfo=pi.applicationInfo;
+  spm.addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).setClassName(Policy.LANE_GUIDE,"com.byd.automap.activity.MainActivity").setPackage(Policy.LANE_GUIDE),main);
+  assertEquals(Policy.LANE_GUIDE+"/com.byd.automap.activity.MainActivity",call(host,"component",new Class<?>[]{String.class},Policy.LANE_GUIDE));
  }
 
 }

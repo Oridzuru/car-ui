@@ -6,6 +6,7 @@ import android.widget.Toast;
 public final class MapBridge {
  private static final String DEFAULT_BYD_MAP="com.byd.automap";
  private static final String CLONE_MAIN_ACTIVITY="com.autonavi.amapauto.MainMapActivity";
+ private static final String LANE_MAIN_ACTIVITY="com.byd.automap.activity.MainActivity";
  public static String selected(Context context){
   SharedPreferences prefs=context.getSharedPreferences("launcher_prefs",0);
   String pkg=prefs.getString("map_app_package",null);
@@ -26,13 +27,23 @@ public final class MapBridge {
   }
   return null;
  }
- /** 解析应用启动 Intent；兼容不含 CATEGORY_LAUNCHER 的 8.1.0.600185 社区共存版。 */
+ /** 解析应用启动 Intent：兼容不含 CATEGORY_LAUNCHER 的社区共存版，并对车道导航优先直达 MainActivity 绕过 EmptyJumpActivity 且显式锁包。 */
  static Intent launchIntent(Context context,String pkg){
   try{
    Intent launch=context.getPackageManager().getLaunchIntentForPackage(pkg);
-   if(launch!=null)return launch;
+   if(Policy.LANE_GUIDE.equals(pkg)){
+    // 车道导航原包 EmptyJumpActivity 会强制回主屏并增加冷启动中转，能直达真实 MainActivity 时优先使用。
+    if(launch==null||launch.getComponent()==null||!LANE_MAIN_ACTIVITY.equals(launch.getComponent().getClassName())){
+     Intent direct=new Intent(Intent.ACTION_MAIN).setClassName(pkg,LANE_MAIN_ACTIVITY).setPackage(pkg);
+     if(context.getPackageManager().resolveActivity(direct,0)!=null)return direct;
+    }
+   }
+   if(launch!=null){
+    if(launch.getPackage()==null)launch.setPackage(pkg);
+    return launch;
+   }
    if(Policy.CLONE.equals(pkg)){
-    Intent direct=new Intent(Intent.ACTION_MAIN).setClassName(pkg,CLONE_MAIN_ACTIVITY);
+    Intent direct=new Intent(Intent.ACTION_MAIN).setClassName(pkg,CLONE_MAIN_ACTIVITY).setPackage(pkg);
     if(context.getPackageManager().resolveActivity(direct,0)!=null)return direct;
    }
   }catch(Exception ignored){}
@@ -45,7 +56,10 @@ public final class MapBridge {
   Intent launch=launchIntent(context,pkg);
   if(launch!=null&&launch.getComponent()!=null)prefs.edit().putString("pip_right_app",launch.getComponent().flattenToString()).apply();
  }
- static boolean installed(Context context,String pkg){return launchIntent(context,pkg)!=null;}
+ static boolean installed(Context context,String pkg){
+  try{context.getPackageManager().getPackageInfo(pkg,0);}catch(Exception ignored){return false;}
+  return launchIntent(context,pkg)!=null;
+ }
  static String selectedModern(Context context){
   SharedPreferences prefs=context.getSharedPreferences("mode2_prefs",0);String saved=prefs.getString("map_package",null);
   if(saved!=null&&!saved.isEmpty())return saved;
@@ -57,9 +71,13 @@ public final class MapBridge {
   open(context,pkg);return true;
  }
  static boolean startMain(Context context,Intent intent){
+  return startOnDisplay(context,intent,android.view.Display.DEFAULT_DISPLAY);
+ }
+ /** 显式指定目标 DisplayId 启动外部 Activity，防止主屏/虚拟屏切换或共存包跳转逃逸到错误屏幕。 */
+ static boolean startOnDisplay(Context context,Intent intent,int displayId){
   try{
    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-   if(android.os.Build.VERSION.SDK_INT>=26){android.app.ActivityOptions options=android.app.ActivityOptions.makeBasic();options.setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY);context.startActivity(intent,options.toBundle());}
+   if(android.os.Build.VERSION.SDK_INT>=26){android.app.ActivityOptions options=android.app.ActivityOptions.makeBasic();options.setLaunchDisplayId(displayId);context.startActivity(intent,options.toBundle());}
    else context.startActivity(intent);return true;
   }catch(Exception error){return false;}
  }
@@ -79,8 +97,8 @@ public final class MapBridge {
  public static boolean navigateClone(Context context,String destination){
   String pkg=selected(context);if(!bridged(pkg))return false;
   String protocol=Policy.savedProtocol(pkg,destination),uri=Policy.destination(pkg,destination);if(protocol==null&&uri==null)return false;
-  // 车道导航包的 EmptyJumpActivity 冷启动会强制回主屏，直接调真实 MainActivity 协议入口。
-  Intent route=protocol!=null?new Intent(Intent.ACTION_VIEW).setClassName(pkg,"com.byd.automap.activity.MainActivity").putExtra("protocol_type",protocol):new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).setPackage(pkg);
+  // 车道导航包的 EmptyJumpActivity 冷启动会强制回主屏，直接调真实 MainActivity 协议入口并显式锁包隔离原厂地图。
+  Intent route=protocol!=null?new Intent(Intent.ACTION_VIEW).setClassName(pkg,LANE_MAIN_ACTIVITY).setPackage(pkg).putExtra("protocol_type",protocol):new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).setPackage(pkg);
   ModernDesktop.openOnMainScreen(context,pkg,()->{
    if(startMain(context,route))return true;
    Toast.makeText(context,"此版地图未能打开收藏地点，请在地图内选择",Toast.LENGTH_LONG).show();
