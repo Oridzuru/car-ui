@@ -81,7 +81,11 @@ public class RoadLaneRenderTest {
     }
 
     private RoadLaneView show(List<Integer> front) throws Exception {
-        RoadLaneView.show(this, host, BACK, front, false);
+        return show(BACK, front);
+    }
+
+    private RoadLaneView show(List<Integer> back, List<Integer> front) throws Exception {
+        RoadLaneView.show(this, host, back, front, false);
         assertTrue(RoadLaneView.hasGuidance(this));
         return (RoadLaneView) ((WeakReference<?>) read(null, "active")).get();
     }
@@ -160,6 +164,97 @@ public class RoadLaneRenderTest {
         else assertTrue(red > 30);
         assertEquals(direction < 0, amberLeft > 5);
         assertEquals(direction > 0, amberRight > 5);
+    }
+
+    @Test public void renderSpecialLanes() throws Exception {
+        Bitmap sheet = Bitmap.createBitmap(1200, 1136, Bitmap.Config.ARGB_8888);
+        Canvas grid = new Canvas(sheet);
+        grid.drawColor(0xff050d19);
+        List<Integer> special = asList(21,22,23,24,25,0);
+        List<Integer> merge = asList(13,14,0);
+        List<List<Integer>> backs = asList(
+                asList(0,4,21), asList(0,5,0,22), special, special, merge, merge,
+                asList(5,14,0,21,23,25,22), asList(21,23,0,25,22));
+        List<List<Integer>> fronts = asList(
+                asList(0,0,255), asList(255,255,0,255),
+                asList(255,255,255,255,255,0), asList(21,22,23,24,25,255),
+                asList(255,255,0), asList(0,14,255),
+                asList(5,1,0,255,23,255,255), asList(21,255,0,25,255));
+        for (int i = 0; i < backs.size(); i++) {
+            ShadowBuild.setHardware(i == 7 ? "ranchu" : "qcom");
+            RoadLaneView view = show(backs.get(i), fronts.get(i));
+            assertEquals(i != 7, Double.isNaN((double) read(view, "lane")));
+            grid.save();
+            grid.translate(i % 2 * 600, i / 2 * 284);
+            view.draw(grid);
+            grid.restore();
+        }
+        save(sheet, "special-lanes-fix.png");
+        checkMark(sheet, 0, 3, 2, false);
+        checkMark(sheet, 1, 4, 3, false);
+        for (int i = 0; i < 5; i++) {
+            checkMark(sheet, 2, 6, i, false);
+            checkMark(sheet, 3, 6, i, true);
+        }
+        sheet.recycle();
+    }
+
+    // 沿车道中轴取样，排除两侧边线，只统计标记本身的实色像素。
+    private static void checkMark(Bitmap sheet, int card, int count, int index, boolean selected) {
+        int grey = 0, white = 0;
+        for (int y = 155; y < 220; y++) {
+            float span = Math.min(280, count * 82) * (.43f + .57f * (y-72) / 212);
+            int cx = card % 2 * 600 + Math.round(300 + ((2f*index+1)/count-1)*span);
+            for (int x = cx-17; x <= cx+17; x++) {
+                int pixel = sheet.getPixel(x, card / 2 * 284 + y);
+                if (pixel == 0xffb0c7da) grey++;
+                if (Color.red(pixel) >= 235 && Color.green(pixel) >= 250) white++;
+            }
+        }
+        assertTrue("card=" + card + " lane=" + index + " grey=" + grey + " white=" + white,
+                selected ? white > 80 && grey == 0 : grey > 80 && white == 0);
+    }
+
+    @Test public void renderUTurns() throws Exception {
+        Bitmap sheet = Bitmap.createBitmap(1200, 1136, Bitmap.Config.ARGB_8888);
+        Canvas grid = new Canvas(sheet);
+        grid.drawColor(0xff050d19);
+        List<List<Integer>> backs = asList(
+                asList(5, 9, 10, 8), asList(11, 16, 12),
+                asList(0, 11, 1, 0, 0, 3, 3), asList(11, 1, 0, 0, 0, 3),
+                asList(11, 9, 16, 10, 12), asList(17, 18, 19, 20),
+                asList(0, 1, 2, 3, 4, 6, 7), asList(11, 5, 9, 16, 10, 8, 12));
+        List<List<Integer>> fronts = asList(
+                backs.get(0), backs.get(1),
+                asList(0, 255, 255, 0, 0, 255, 255), asList(255, 255, 0, 0, 0, 255),
+                asList(1, 5, 0, 0, 8), backs.get(5), backs.get(6), backs.get(7));
+        for (int i = 0; i < backs.size(); i++) {
+            ShadowBuild.setHardware(i == 4 ? "ranchu" : "qcom");
+            RoadLaneView view = show(backs.get(i), fronts.get(i));
+            assertEquals(i != 4, Double.isNaN((double) read(view, "lane")));
+            grid.save();
+            grid.translate(i % 2 * 600, i / 2 * 284);
+            view.draw(grid);
+            grid.restore();
+        }
+        // 沿透视方向依次采样上方转向、净空、下方掉头，覆盖实测七道和六道。
+        checkSeparated(sheet, 185, 451, 180, 462, 167, 486);
+        checkSeparated(sheet, 737, 448, 728, 461, 708, 487);
+        // 三向箭头还需保留直行翼下的净空。
+        checkSeparated(sheet, 880, 170, 880, 185, 880, 224);
+        checkSeparated(sheet, 902, 150, 902, 158, 902, 169);
+        // 五道回放第一道推荐左转，掉头只保留灰绿色。
+        assertTrue(Color.red(sheet.getPixel(169, 688)) > 230);
+        assertEquals(0xff78b8ae, sheet.getPixel(143, 723));
+        save(sheet, "arrows-uturn-fix.png");
+        sheet.recycle();
+    }
+
+    private static void checkSeparated(Bitmap image, int x1, int y1, int gapX, int gapY,
+                                       int x2, int y2) {
+        assertTrue("上方箭头缺失", Color.red(image.getPixel(x1, y1)) > 145);
+        assertTrue("分支粘连", Color.red(image.getPixel(gapX, gapY)) < 90);
+        assertTrue("下方箭头缺失", Color.red(image.getPixel(x2, y2)) > 145);
     }
 
     @Test public void renderFourStates() throws Exception {

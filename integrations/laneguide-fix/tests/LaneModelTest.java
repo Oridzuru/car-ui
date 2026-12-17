@@ -28,6 +28,33 @@ public class LaneModelTest {
         assert north.recommended == 4 && north.directions[4] == LaneModel.RIGHT;
         LaneModel empty = LaneModel.read(asList(0,0,0,22), asList(0,0,0,255));
         assert empty.count() == 4 && empty.directions[3] == 0 && !empty.selected[3];
+        LaneModel dongguan = LaneModel.read(asList(0,4,21), asList(0,0,255));
+        assert dongguan.recommended == 2 && dongguan.special[2] == LaneModel.SPECIAL_BUS;
+        LaneModel guangzhou = LaneModel.read(asList(0,5,0,22), asList(255,255,0,255));
+        assert guangzhou.special[3] == LaneModel.SPECIAL_EMPTY && guangzhou.selected[2];
+        for (int b = 21; b <= 25; b++) {
+            LaneModel pair = LaneModel.read(asList(0,b,b), asList(255,b,255));
+            assert pair.recommended == 1 && pair.selected[1] && !pair.selected[2];
+            assert pair.special[0] == 0 && pair.special[1] == b && pair.special[2] == b;
+            assert pair.available[1] == 0 && pair.directions[1] == 0 && pair.directions[2] == 0;
+            assert LaneModel.read(asList(0,b), asList(255,b)).label.equals("最右侧");
+            assert LaneModel.read(asList(0,b), asList(0,0)) == null;
+            assert LaneModel.read(asList(0,b), asList(0,b == 25 ? 21 : b+1)) == null;
+            assert LaneModel.read(asList(0,0), asList(0,b)) == null;
+        }
+        for (int b : asList(13,14)) {
+            int mask = b == 13 ? LaneModel.STRAIGHT : LaneModel.LEFT | LaneModel.U_LEFT;
+            LaneModel off = LaneModel.read(asList(b,0), asList(255,0));
+            assert off.special[0] == LaneModel.LEFT_IN && !off.selected[0] && off.directions[0] == mask;
+            for (int f : asList(b, b == 13 ? 0 : 11)) {
+                LaneModel on = LaneModel.read(asList(b,0), asList(f,255));
+                assert on.special[0] == LaneModel.LEFT_IN && on.selected[0] && on.directions[0] == mask;
+            }
+            assert LaneModel.read(asList(b,0), asList(3,0)) == null;
+        }
+        assert LaneModel.read(asList(15,0), asList(255,0)).special[0] == 0;
+        assert LaneModel.read(asList(15,0), asList(15,0)) == null;
+        assert LaneModel.read(asList(21,22), asList(255,255)) == null;
         LaneModel turn = LaneModel.read(asList(2, 0, 4), asList(255, 255, 3));
         assert turn.directions[0] == (LaneModel.LEFT | LaneModel.STRAIGHT);
         assert turn.available[2] == (LaneModel.RIGHT | LaneModel.STRAIGHT);

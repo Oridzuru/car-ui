@@ -70,6 +70,11 @@ SIGNAL_WHITELIST_RE = re.compile(
     r'|"status":\s*-1'
     r'|/lnds/tile/last_version'
     r'|\bNaviFragment\b'
+    r'|updateGreenWaveCarSpeed:(?:maxSpeed=[-\d]+,minSpeed=[-\d]+,lightCount=[-\d]+|NULL|false)'
+    r'|\[onUpdateGreenWaveCarSpeed\]'
+    r'|\[onUpdateTrafficLightCountdown\]'
+    r'|\bTrafficLightCountdown dir:[-\d]+'
+    r'|\bisGreenWaveMode:(?:true|false)'
     r')'
 )
 
@@ -343,6 +348,10 @@ def summarize_signals(events: list[SignalEvent]) -> dict:
     remain_first: int | None = None
     remain_last: int | None = None
     fatal_exceptions = 0
+    green_wave_active = 0
+    green_wave_callbacks = 0
+    traffic_light_callbacks = 0
+    green_wave_samples: list[str] = []
 
     for event in events:
         text = event.text
@@ -394,6 +403,14 @@ def summarize_signals(events: list[SignalEvent]) -> dict:
             remain_last = val
         elif text == 'FATAL EXCEPTION':
             fatal_exceptions += 1
+        elif text.startswith('updateGreenWaveCarSpeed:maxSpeed='):
+            green_wave_active += 1
+            if text not in green_wave_samples and len(green_wave_samples) < 8:
+                green_wave_samples.append(text)
+        elif text in ('[onUpdateGreenWaveCarSpeed]', 'isGreenWaveMode:true'):
+            green_wave_callbacks += 1
+        elif text.startswith(('[onUpdateTrafficLightCountdown]', 'TrafficLightCountdown dir:')):
+            traffic_light_callbacks += 1
 
     # Count actual UI transitions separately from SDK state, map data and position.
     native_active = enter_lane_true > 0
@@ -428,6 +445,12 @@ def summarize_signals(events: list[SignalEvent]) -> dict:
             'route_remain_dist_first_m': remain_first,
             'route_remain_dist_last_m': remain_last,
             'fatal_exception_count': fatal_exceptions,
+        },
+        'green_wave_and_traffic_light': {
+            'green_wave_active_count': green_wave_active,
+            'green_wave_callback_count': green_wave_callbacks,
+            'traffic_light_countdown_count': traffic_light_callbacks,
+            'green_wave_samples': green_wave_samples,
         },
     }
 
@@ -685,11 +708,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         required=True,
         help='目标模拟器序列号，必须为 emulator-N（如 emulator-5580），且会检查 ro.kernel.qemu=1',
     )
+    route_choices = tuple(sorted(load_routes()))
     parser.add_argument(
         '--route',
         required=True,
-        choices=('g4', 'north'),
-        help='预设轨迹：g4（京港澳高速 step8，默认 850m/25m·s⁻¹/126s）或 north（北环大道 step3，默认 620m/20m·s⁻¹/108s）',
+        choices=route_choices,
+        help='预设轨迹（来自 routes.json，含深圳 g4/north 及东莞-广州城区与高速 dg_urban/gz_urban/dg_gz_g4/dg_gz_s3）',
     )
     parser.add_argument(
         '--out',

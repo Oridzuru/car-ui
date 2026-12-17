@@ -282,6 +282,24 @@ class SignalSanitizationAndSummaryTest(unittest.TestCase):
         self.assertEqual(1, summary['native_lane_level']['lnds_show_lane_true_count'])
         self.assertEqual(0, summary['recommended_lane_overlay']['shown_count'])
 
+    def test_dg_gz_routes_and_green_wave_signals(self) -> None:
+        routes = replay.load_routes()
+        for key in ('dg_urban', 'gz_urban', 'dg_gz_g4', 'dg_gz_s3'):
+            self.assertIn(key, routes)
+            self.assertGreaterEqual(len(routes[key].coordinates), 20)
+        logs = '\n'.join([
+            '12-17 16:03:01.000  5382  5382 I Navi: [onUpdateTrafficLightCountdown] trafficLightCountdowns: secret',
+            '12-17 16:03:01.010  5382  5382 I Navi: [onUpdateGreenWaveCarSpeed] naviGreenWaveCarSpeeds: secret',
+            '12-17 16:03:01.020  5382  5382 I Navi: updateGreenWaveCarSpeed:maxSpeed=60,minSpeed=25,lightCount=1',
+        ])
+        events = replay.extract_whitelisted_signals(logs)
+        self.assertNotIn('secret', replay.format_signals_text(events))
+        gw = replay.summarize_signals(events)['green_wave_and_traffic_light']
+        self.assertEqual(1, gw['green_wave_active_count'])
+        self.assertEqual(1, gw['green_wave_callback_count'])
+        self.assertEqual(1, gw['traffic_light_countdown_count'])
+        self.assertEqual(['updateGreenWaveCarSpeed:maxSpeed=60,minSpeed=25,lightCount=1'], gw['green_wave_samples'])
+
 
 class EndToEndMockReplayTest(unittest.TestCase):
     """验证完整回放流程的 ADB 参数规范、--pid 隔离、8s 截图与 finally 停止定位。"""

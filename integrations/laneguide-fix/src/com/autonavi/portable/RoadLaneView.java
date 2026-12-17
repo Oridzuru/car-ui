@@ -90,8 +90,28 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         otherArrows = new Path[n];
         for (int i = 0; i < n; i++) {
             if (lanes.selected[i]) strip(selected, boundary(i), boundary(i+1));
+            if (lanes.special[i] >= LaneModel.SPECIAL_BUS) {
+                mainArrows[i] = specialMark(lanes.special[i]);
+                continue;
+            }
             mainArrows[i] = arrow(lanes.directions[i], lanes.available[i]);
             otherArrows[i] = arrow(lanes.available[i] & ~lanes.directions[i], lanes.available[i]);
+            if (lanes.special[i] == LaneModel.LEFT_IN) {
+                // 整组右移给收窄线留出空间，回钩下方才开始内折。
+                float shift = lanes.available[i] == LaneModel.STRAIGHT ? 10 : 30;
+                Path mark = mainArrows[i];
+                mark.offset(shift, 0);
+                if (otherArrows[i] != null) otherArrows[i].offset(shift, 0);
+                mark.moveTo(-39, -46);
+                mark.lineTo(-33, -46);
+                mark.lineTo(-33, 9);
+                mark.lineTo(-21, 28);
+                mark.lineTo(-21, 46);
+                mark.lineTo(-27, 46);
+                mark.lineTo(-27, 30);
+                mark.lineTo(-39, 11);
+                mark.close();
+            }
         }
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
@@ -333,11 +353,82 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         paint.setShader(null);
     }
 
+    // 构造时把字形和标线合成同一路径，逐帧复用箭头的透视、阴影和渐变。
+    private static Path specialMark(int action) {
+        Path p = new Path();
+        Paint font = new Paint(Paint.ANTI_ALIAS_FLAG);
+        font.setTextAlign(Paint.Align.CENTER);
+        if (action == LaneModel.SPECIAL_BUS) {
+            font.setTextSize(37);
+            font.getTextPath("公交", 0, 2, 0, -9, p);
+            // 侧窗、前挡风及轮拱以反向轮廓镂空。
+            Path body = new Path();
+            body.moveTo(-36, 25);
+            body.lineTo(-29, 7);
+            body.quadTo(-27, 2, -21, 2);
+            body.lineTo(30, 2);
+            body.quadTo(36, 2, 36, 8);
+            body.lineTo(36, 34);
+            body.lineTo(-36, 34);
+            body.close();
+            body.moveTo(-31, 22);
+            body.lineTo(-16, 22);
+            body.lineTo(-16, 7);
+            body.lineTo(-25, 7);
+            body.close();
+            for (int x = -12; x < 31; x += 15)
+                body.addRoundRect(x, 7, x+11, 19, 2, 2, Path.Direction.CCW);
+            for (int x = -24; x <= 24; x += 48) {
+                Path arch = new Path();
+                arch.addCircle(x, 35, 8, Path.Direction.CW);
+                body.op(arch, Path.Op.DIFFERENCE);
+                p.addCircle(x, 35, 6, Path.Direction.CW);
+            }
+            p.addPath(body);
+            return p;
+        }
+        String label = action == LaneModel.SPECIAL_EMPTY ? "未划线" :
+                action == LaneModel.SPECIAL_VARIABLE ? "可变" :
+                action == LaneModel.SPECIAL_DEDICATED ? "专用" : "潮汐";
+        int step = label.length() == 3 ? 32 : 39;
+        font.setTextSize(step - 2);
+        Path glyph = new Path();
+        for (int i = 0; i < label.length(); i++) {
+            float baseline = (i - (label.length()-1) / 2f) * step + step * .34f;
+            font.getTextPath(label, i, i+1, 0, baseline, glyph);
+            p.addPath(glyph);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            int x = side * 36;
+            if (action == LaneModel.SPECIAL_EMPTY || action == LaneModel.SPECIAL_TIDAL) {
+                for (int y = -46; y <= 30; y += 19) {
+                    p.addRect(x-3, y, x+3, y+15, Path.Direction.CW);
+                    if (action == LaneModel.SPECIAL_TIDAL)
+                        p.addRect(side*25-3, y, side*25+3, y+15, Path.Direction.CW);
+                }
+            } else {
+                p.addRect(x-3, -46, x+3, 46, Path.Direction.CW);
+                if (action == LaneModel.SPECIAL_VARIABLE) {
+                    for (int y = -43; y < 30; y += 23) {
+                        p.moveTo(side*33, y+11);
+                        p.lineTo(side*24, y);
+                        p.lineTo(side*20, y+4);
+                        p.lineTo(side*33, y+20);
+                        p.close();
+                    }
+                }
+            }
+        }
+        return p;
+    }
+
     private void drawArrows(Canvas c, boolean replaying) {
         int n = lanes.count();
         float y = replaying ? 141 : 187;
         float height = replaying ? .68f : 1.08f;
+        // 窄车道同时收短箭身，避免只压缩横向导致回钩变成长缝。
         float width = Math.min(1.16f, 2 * span(y - 42 * height) / n / 96);
+        height = Math.min(height, 1.25f * width);
         for (int i = 0; i < n; i++) {
             if (mainArrows[i] == null) continue;
             float center = -1 + (2f * i + 1) / n;
@@ -346,8 +437,13 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
             c.skew(center * (near - far) / DEPTH, 0);
             c.scale(width, height);
             int options = lanes.available[i];
-            if (options == LaneModel.RIGHT || options == LaneModel.U_RIGHT) c.translate(-10, 0);
-            if (options == LaneModel.LEFT || options == LaneModel.U_LEFT) c.translate(10, 0);
+            // 单侧回钩较宽，按整组方向居中，亮暗两层共用同一主干。
+            int side = (options & LaneModel.U_LEFT) != 0 ? -1 :
+                    (options & LaneModel.U_RIGHT) != 0 ? 1 : 0;
+            if (lanes.special[i] != LaneModel.LEFT_IN && side != 0 && (options & (side < 0 ? LaneModel.RIGHT : LaneModel.LEFT)) == 0) {
+                c.translate(-side * ((options & LaneModel.STRAIGHT) != 0 ? 13 : 20), 0);
+            } else if (options == LaneModel.RIGHT) c.translate(-10, 0);
+            else if (options == LaneModel.LEFT) c.translate(10, 0);
             c.translate(0, 3);
             paint.setColor(0x55132f42);
             c.drawPath(mainArrows[i], paint);
@@ -374,29 +470,53 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         if (mask == 0) return null;
         Path p = new Path();
         p.moveTo(-7, 46);
-        float joint = (mask & (LaneModel.STRAIGHT | LaneModel.U_LEFT | LaneModel.U_RIGHT)) != 0 ? 2 : 6;
-        p.lineTo(-6, joint);
-        p.lineTo(6, joint);
+        boolean forward = (available & LaneModel.STRAIGHT) != 0;
+        p.lineTo(-6, 2);
+        p.lineTo(6, 2);
         p.lineTo(7, 46);
         p.close();
         if ((mask & LaneModel.STRAIGHT) != 0) {
             Path straight = new Path();
+            // 三向标线缩短直行箭翼，避免翼缘与上方横转分支粘连。
+            boolean triple = (available & (LaneModel.LEFT | LaneModel.U_LEFT))
+                    == (LaneModel.LEFT | LaneModel.U_LEFT);
+            float wing = triple ? 17 : 21;
+            float shoulder = triple ? -30 : -21;
             straight.moveTo(0, -50);
-            straight.lineTo(21, -21);
-            straight.lineTo(6, -24);
+            straight.lineTo(wing, shoulder);
+            straight.lineTo(6, shoulder - 3);
             straight.lineTo(6, 3);
             straight.lineTo(-6, 3);
-            straight.lineTo(-6, -24);
-            straight.lineTo(-21, -21);
+            straight.lineTo(-6, shoulder - 3);
+            straight.lineTo(-wing, shoulder);
             straight.close();
             p.op(straight, Path.Op.UNION);
         }
         for (int s = -1; s <= 1; s += 2) {
-            boolean u = (mask & (s < 0 ? LaneModel.U_LEFT : LaneModel.U_RIGHT)) != 0;
-            if ((mask & (s < 0 ? LaneModel.LEFT : LaneModel.RIGHT)) != 0) {
+            int bend = s < 0 ? LaneModel.LEFT : LaneModel.RIGHT;
+            int u = s < 0 ? LaneModel.U_LEFT : LaneModel.U_RIGHT;
+            boolean stacked = (available & (bend | u)) == (bend | u);
+            if ((mask & bend) != 0 && stacked) {
+                // 同侧转向在上、掉头在下。三向时给直行箭头的翼尖留空。
+                float top = forward ? -16 : -32;
+                float head = forward ? 11 : 13;
+                Path elbow = new Path();
+                elbow.moveTo(-6*s, 5);
+                elbow.lineTo(-6*s, top+16);
+                elbow.quadTo(-6*s, top-6, 16*s, top-6);
+                elbow.lineTo(27*s, top-6);
+                elbow.lineTo(27*s, top-head);
+                elbow.lineTo(44*s, top);
+                elbow.lineTo(27*s, top+head);
+                elbow.lineTo(27*s, top+6);
+                elbow.lineTo(16*s, top+6);
+                elbow.quadTo(6*s, top+6, 6*s, top+16);
+                elbow.lineTo(6*s, 8);
+                elbow.close();
+                p.op(elbow, Path.Op.UNION);
+            } else if ((mask & bend) != 0) {
                 Path branch = new Path();
-                float h = (available & (s < 0 ? LaneModel.U_LEFT : LaneModel.U_RIGHT)) != 0 ? 27
-                        : (available & LaneModel.STRAIGHT) != 0 ? 18 : 0;
+                float h = forward ? 18 : 0;
                 branch.moveTo(-6*s, 6+h);
                 branch.quadTo(-6*s, -5+h, 4*s, -12+h);
                 branch.lineTo(20*s, -26+h);
@@ -409,19 +529,22 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
                 branch.close();
                 p.op(branch, Path.Op.UNION);
             }
-            if (u) {
+            if ((mask & u) != 0) {
+                // 弧顶距圆心 21，箭尖低于圆心 24。直行时回钩从箭翼下方分出。
+                float cy = stacked ? (forward ? 22 : 11) : (forward ? 7 : -21);
+                float base = Math.max(5, cy + 4);
                 Path turn = new Path();
-                turn.moveTo(-5*s, 5);
-                turn.lineTo(-5*s, -22);
-                turn.cubicTo(-5*s, -50, 36*s, -50, 36*s, -22);
-                turn.lineTo(36*s, -15);
-                turn.lineTo(45*s, -17);
-                turn.lineTo(31*s, 4);
-                turn.lineTo(17*s, -17);
-                turn.lineTo(26*s, -15);
-                turn.lineTo(26*s, -22);
-                turn.cubicTo(26*s, -37, 5*s, -37, 5*s, -22);
-                turn.lineTo(5*s, 5);
+                turn.moveTo(-6*s, base);
+                turn.lineTo(-6*s, cy);
+                turn.cubicTo(-6*s, cy-28, 38*s, cy-28, 38*s, cy);
+                turn.lineTo(38*s, cy+6);
+                turn.lineTo(47*s, cy+5);
+                turn.lineTo(32*s, cy+24);
+                turn.lineTo(17*s, cy+5);
+                turn.lineTo(26*s, cy+6);
+                turn.lineTo(26*s, cy);
+                turn.cubicTo(26*s, cy-13, 6*s, cy-13, 6*s, cy);
+                turn.lineTo(6*s, base);
                 turn.close();
                 p.op(turn, Path.Op.UNION);
             }
