@@ -47,6 +47,7 @@ final class DesktopDialogs {
   void onThemeChanged();
   void onMapThemeSyncChanged(boolean sync);
   void onMapScaleChanged(float scale);
+  void onLaneScaleModeChanged(String mode);
   void onRandomizeWallpaper();
  }
 
@@ -281,7 +282,13 @@ final class DesktopDialogs {
   String themeSummary=themeMode==0?"夜间":themeMode==1?"日间":"跟随系统";
   int wpPolicy=prefs.getInt("wallpaper_policy",2);
   String wpSummary=wpPolicy==0?"记住上次":wpPolicy==1?"启动随机":"返回随机";
-  String scaleSummary=Policy.mapScale(prefs.getFloat("map_ui_scale",1f))==1f?"100%":"85%";
+  String scaleSummary;
+  if(Policy.LANE_GUIDE.equals(host.mapPackage())){
+   String laneMode=Policy.laneScaleMode(prefs.getString("lane_ui_scale_mode",Policy.LANE_SCALE_AUTO));
+   scaleSummary=Policy.LANE_SCALE_AUTO.equals(laneMode)?"自动适配":Policy.LANE_SCALE_85.equals(laneMode)?"85%":"100%";
+  }else{
+   scaleSummary=Policy.mapScale(prefs.getFloat("map_ui_scale",1f))==1f?"100%":"85%";
+  }
   String mapThemeSummary=prefs.getBoolean("map_theme_sync",true)?"联动":"独立";
   String[] items=new String[]{
    "地图与应用比例 · "+pct+":"+(100-pct),
@@ -409,6 +416,18 @@ final class DesktopDialogs {
  }
 
  void showMapScale(){
+  if(Policy.LANE_GUIDE.equals(host.mapPackage())){
+   String current=Policy.laneScaleMode(prefs.getString("lane_ui_scale_mode",Policy.LANE_SCALE_AUTO));
+   int checked=Policy.LANE_SCALE_AUTO.equals(current)?0:Policy.LANE_SCALE_85.equals(current)?1:2;
+   String[] labels=new String[]{"自动适配（完整显示设置页，推荐）","85%（小窗口可能裁切）","100%（原始大小，小窗口可能裁切）"};
+   AlertDialog.Builder b=themedBuilder().setSingleChoiceItems(labels,checked,(dialog,index)->{
+    String mode=index==0?Policy.LANE_SCALE_AUTO:index==1?Policy.LANE_SCALE_85:Policy.LANE_SCALE_100;
+    prefs.edit().putString("lane_ui_scale_mode",mode).apply();
+    host.onLaneScaleModeChanged(mode);dialog.dismiss();
+   }).setNegativeButton("取消",null);
+   showThemed(b,"地图界面缩放");
+   return;
+  }
   float current=Policy.mapScale(prefs.getFloat("map_ui_scale",1f));
   AlertDialog.Builder b=themedBuilder().setSingleChoiceItems(new String[]{"85%","100%（原始大小，推荐）"},current==1f?1:0,(dialog,index)->{
    float scale=index==0?0.85f:1f;prefs.edit().putFloat("map_ui_scale",scale).apply();

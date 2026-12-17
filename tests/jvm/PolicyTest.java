@@ -35,6 +35,9 @@ public class PolicyTest {
   check(Policy.tyreAbnormal(209)&&Policy.tyreAbnormal(180)&&Policy.tyreAbnormal(281)&&Policy.tyreAbnormal(310),"abnormal tyre warning bounds");
   check(Policy.displayDensity(240,.85f)==204&&Policy.displayDensity(240,1f)==240&&Policy.displayDensity(160,.85f)==136&&Policy.displayDensity(320,.85f)==204,"embedded density scales dp without changing pixel viewport");
   check(Policy.mapScale(Float.NaN)==.85f&&Policy.mapScale(Float.POSITIVE_INFINITY)==.85f&&Policy.mapScale(-1)==.85f&&Policy.mapScale(.85f)==.85f&&Policy.mapScale(1)==1,"invalid map scale preferences safely fall back to85");
+  check(Policy.LANE_SCALE_AUTO.equals(Policy.laneScaleMode(null))&&Policy.LANE_SCALE_AUTO.equals(Policy.laneScaleMode("bogus"))&&Policy.LANE_SCALE_85.equals(Policy.laneScaleMode("85"))&&Policy.LANE_SCALE_100.equals(Policy.laneScaleMode("100")),"lane scale mode defaults safely to auto");
+  check(Policy.laneDisplayDensity(240,1537,813,Policy.LANE_SCALE_AUTO)==180&&Policy.laneDisplayDensity(240,1462,813,Policy.LANE_SCALE_AUTO)==180&&Policy.laneDisplayDensity(240,1350,813,Policy.LANE_SCALE_AUTO)==167&&Policy.laneDisplayDensity(240,1125,813,Policy.LANE_SCALE_AUTO)==160&&Policy.laneDisplayDensity(240,937,813,Policy.LANE_SCALE_AUTO)==160,"lane auto density fits 1288x720dp with 160dpi readability floor");
+  check(Policy.laneDisplayDensity(240,1462,813,Policy.LANE_SCALE_85)==204&&Policy.laneDisplayDensity(240,1462,813,Policy.LANE_SCALE_100)==240&&Policy.laneDisplayDensity(240,0,813,Policy.LANE_SCALE_AUTO)==204&&Policy.laneDisplayDensity(120,1462,813,Policy.LANE_SCALE_AUTO)==120,"lane manual override and bounds respected");
   check(Policy.coordinate(100,200,1000)==500&&Policy.coordinate(-3,200,1000)==0&&Policy.coordinate(300,200,1000)==999,"scaled bounded coordinates");
   check(Policy.coordinate(12,0,0)==0,"zero-size surface safe");
   check("'a'\\''b'".equals(Policy.quote("a'b")),"ADB shell quote exact");

@@ -252,6 +252,7 @@ public final class ModernDesktop {
    @Override public void onThemeChanged(){refreshTheme(true);}
    @Override public void onMapThemeSyncChanged(boolean sync){syncMapTheme(true);}
    @Override public void onMapScaleChanged(float scale){if(mapHost!=null)mapHost.setUiScale(scale);}
+   @Override public void onLaneScaleModeChanged(String mode){if(mapHost!=null)mapHost.setLaneScaleMode(mode);}
    @Override public void onRandomizeWallpaper(){wallpaper.randomize(ModernDesktop.this::suppressVideoNow);}
   };
  }
@@ -682,6 +683,7 @@ public final class ModernDesktop {
 
   mapHost=new AppHost(activity);
   mapHost.setUiScale(prefs.getFloat("map_ui_scale",1f));
+  mapHost.setLaneScaleMode(Policy.laneScaleMode(prefs.getString("lane_ui_scale_mode",Policy.LANE_SCALE_AUTO)));
   mapHost.setOnStarted(()->syncMapTheme(true));
   mapHost.setOnPackageRemoved(this::handleMapRemoved);
   FrameLayout.LayoutParams mapViewport=new FrameLayout.LayoutParams(-1,-1);

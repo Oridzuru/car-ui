@@ -1384,4 +1384,54 @@ public class DesktopTest {
   }
  }
 
+ @Test @Config(qualifiers="w1280dp-h720dp-hdpi",shadows={ReadySurface.class,ResizeDisplay.class})
+ public void laneGuideAutoDpiFitsAllSettingPagesAndIsolatesOtherApps() throws Exception {
+  activity.getResources().getDisplayMetrics().densityDpi=240;
+  AppHost host=new AppHost(activity);
+  SurfaceView surface=(SurfaceView)host.getChildAt(0);
+  ReadySurface owned=org.robolectric.shadow.api.Shadow.extract(surface);
+  android.hardware.display.VirtualDisplay display=org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.display.VirtualDisplay.class);
+  ResizeDisplay boundary=org.robolectric.shadow.api.Shadow.extract(display);
+  boundary.reject=false;
+  Field f=AppHost.class.getDeclaredField("display");f.setAccessible(true);f.set(host,display);
+  for(String name:new String[]{"width","height","dpi","displayId"}){f=AppHost.class.getDeclaredField(name);f.setAccessible(true);f.setInt(host,name.equals("width")?1462:name.equals("height")?813:name.equals("dpi")?240:7);}
+  try{
+   Method setLaneMode=AppHost.class.getDeclaredMethod("setLaneScaleMode",String.class);setLaneMode.setAccessible(true);
+   setLaneMode.invoke(host,Policy.LANE_SCALE_AUTO);
+   // 1) 高德车道导航在 78:22 (1462x813) 自动落 180dpi，72:28 (1350x813) 落 167dpi，50:50 (937x813) 地板托在 160dpi。
+   Field targetField=AppHost.class.getDeclaredField("target");targetField.setAccessible(true);targetField.set(host,Policy.LANE_GUIDE);
+   surface.layout(0,0,1462,813);host.surfaceChanged(surface.getHolder(),0,1462,813);
+   assertEquals(180,boundary.appliedDpi);
+   surface.layout(0,0,1350,813);host.surfaceChanged(surface.getHolder(),0,1350,813);
+   assertEquals(167,boundary.appliedDpi);
+   surface.layout(0,0,937,813);host.surfaceChanged(surface.getHolder(),0,937,813);
+   assertEquals(160,boundary.appliedDpi);
+   // 2) 手动切 85% / 100% 立即生效。
+   setLaneMode.invoke(host,Policy.LANE_SCALE_85);assertEquals(204,boundary.appliedDpi);
+   setLaneMode.invoke(host,Policy.LANE_SCALE_100);assertEquals(240,boundary.appliedDpi);
+   // 3) 切换至社区共存版与互联投屏均不受车道导航自动档影响。
+   setLaneMode.invoke(host,Policy.LANE_SCALE_AUTO);assertEquals(160,boundary.appliedDpi);
+   targetField.set(host,Policy.CLONE);host.surfaceChanged(surface.getHolder(),0,937,813);
+   assertEquals(240,boundary.appliedDpi);
+   targetField.set(host,"net.easyconn");host.surfaceChanged(surface.getHolder(),0,937,813);
+   assertEquals(240,boundary.appliedDpi);
+  }finally{
+   host.close();owned.surface.release();owned.texture.release();
+  }
+ }
+
+ @Test public void laneGuideScaleDialogOffersAuto85And100AndPersists() throws Exception {
+  installAppLauncher(Policy.LANE_GUIDE,"高德车道导航测试","com.byd.automap.activity.MainActivity");
+  activity.getSharedPreferences("mode2_prefs",0).edit().putString("desktop_mode","modern").putString("map_package",Policy.LANE_GUIDE).commit();
+  ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
+  Method menu=ModernDesktop.class.getDeclaredMethod("mapScaleDialog");menu.setAccessible(true);menu.invoke(desktop());
+  AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+  assertEquals(3,dialog.getListView().getCount());
+  assertEquals(0,dialog.getListView().getCheckedItemPosition());
+  dialog.getListView().performItemClick(null,1,1);
+  assertEquals(Policy.LANE_SCALE_85,activity.getSharedPreferences("mode2_prefs",0).getString("lane_ui_scale_mode",""));
+  assertEquals(Policy.LANE_SCALE_85,field(field(desktop(),"mapHost"),"laneScaleMode"));
+  assertNull("第二应用宿主不启用车道导航专用自动缩放",field(field(desktop(),"secondHost"),"laneScaleMode"));
+ }
+
 }

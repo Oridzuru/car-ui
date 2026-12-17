@@ -42,6 +42,7 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  private String target,cachedLabelPkg,cachedLabelText;
  private int width,height,dpi,displayId=-1;
  private float uiScale=1f;
+ private String laneScaleMode;
  private volatile boolean closed,active=true;
  private boolean gesture,useCore,resizing,resizeFailed,displayReleased,hibernated,backgrounded,darkTheme,receiverRegistered,needFocusRefresh=true,recheckPending;
  private int launchRetries,hibernateToken;
@@ -120,6 +121,12 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  }
  void setUiScale(float value){
   if(closed)return;float next=Policy.mapScale(value);if(next==uiScale)return;cancelGesture();uiScale=next;ensureDisplay();
+ }
+ /** 仅主地图宿主使用：为高德车道导航应用独立自适应/手动缩放模式，不影响其他地图与投屏宿主。 */
+ void setLaneScaleMode(String mode){
+  if(closed)return;String next=mode==null?null:Policy.laneScaleMode(mode);
+  if(java.util.Objects.equals(next,laneScaleMode))return;
+  cancelGesture();laneScaleMode=next;ensureDisplay();
  }
  void setActive(boolean next){
   if(closed)return;
@@ -297,9 +304,13 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  private void ensureDisplay(){
   Surface currentSurface=surface.getHolder().getSurface();
   if(closed||!active||displayReleased||hibernated||state.fullscreen()||surface.getWidth()<100||surface.getHeight()<100||currentSurface==null||!currentSurface.isValid())return;
-  // 互联投屏宿主对缩放密度敏感，直接使用设备原始 DPI（绕过 240 上限与缩放）避免视频流重缩放模糊或黑边。
+  // 互联投屏宿主使用原始 DPI；高德车道导航在主地图宿主下走专用自适应/手动缩放，其余应用沿用原缩放策略。
   int deviceDpi=getResources().getDisplayMetrics().densityDpi;
-  int nextWidth=surface.getWidth(),nextHeight=surface.getHeight(),nextDpi=Policy.isProjection(target)?deviceDpi:Policy.displayDensity(deviceDpi,uiScale);
+  int nextWidth=surface.getWidth(),nextHeight=surface.getHeight();
+  int nextDpi=Policy.isProjection(target)?deviceDpi
+   :(Policy.LANE_GUIDE.equals(target)&&laneScaleMode!=null
+    ?Policy.laneDisplayDensity(deviceDpi,nextWidth,nextHeight,laneScaleMode)
+    :Policy.displayDensity(deviceDpi,uiScale));
   if(display!=null){
    try{
     if(!resizing&&(width!=nextWidth||height!=nextHeight||dpi!=nextDpi)){cancelGesture();display.resize(nextWidth,nextHeight,nextDpi);width=nextWidth;height=nextHeight;dpi=nextDpi;resizeFailed=false;}

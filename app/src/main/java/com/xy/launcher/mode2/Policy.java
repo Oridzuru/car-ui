@@ -55,6 +55,18 @@ public final class Policy {
  /** 仅接受内置缩放选项（100% / 85%）；异常或旧偏好值安全回退为 85%，新安装默认读取 100%。 */
  public static float mapScale(float value){return value==1f?1f:0.85f;}
  public static int displayDensity(int deviceDensity,float uiScale){return Math.round(Math.max(120,Math.min(240,deviceDensity))*mapScale(uiScale));}
+ /** 高德车道导航专用缩放模式：默认按 1288×720dp 逻辑视口自动适配（设 160dpi 可读地板），避免设置五页及协议弹窗裁切。 */
+ public static final String LANE_SCALE_AUTO="auto",LANE_SCALE_85="85",LANE_SCALE_100="100";
+ public static String laneScaleMode(String value){return LANE_SCALE_85.equals(value)?LANE_SCALE_85:LANE_SCALE_100.equals(value)?LANE_SCALE_100:LANE_SCALE_AUTO;}
+ public static int laneDisplayDensity(int deviceDensity,int widthPx,int heightPx,String mode){
+  String normalized=laneScaleMode(mode);
+  if(LANE_SCALE_85.equals(normalized))return displayDensity(deviceDensity,0.85f);
+  if(LANE_SCALE_100.equals(normalized))return displayDensity(deviceDensity,1f);
+  if(widthPx<=0||heightPx<=0)return displayDensity(deviceDensity,0.85f);
+  int fit=Math.min((int)(widthPx*160L/1288),(int)(heightPx*160L/720));
+  int limit=Math.min(Math.max(120,deviceDensity),240);
+  return Math.min(limit,Math.max(160,fit));
+ }
  public static float coordinate(float value,int source,int target){return source<=0||target<=0?0:Math.max(0,Math.min(target-1,value*target/source));}
  public static String quote(String value){return "'"+value.replace("'","'\\''")+"'";}
  public static final class Shuffle{
