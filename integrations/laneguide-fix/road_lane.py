@@ -1,4 +1,4 @@
-"""Build the SD guidance inset and wire it into the existing navigation callbacks."""
+"""编译普通车道引导视图并接入导航回调。"""
 from pathlib import Path
 import re
 
@@ -27,11 +27,8 @@ def compile_road_lane(work: Path) -> bytes:
     return (dex / 'classes.dex').read_bytes()
 
 
-# This APK has no com.autosdk.sr.SDSRUtils. Replace only its two dead lane
-# reflection calls, retaining the original SDK directions, cache and arrow bar.
-SHOW = f"""    .locals 4
-
-    {HIDE}
+# 仅替换原包中两处失效的反射调用，保留原厂箭头条和缓存。
+SHOW = f"""    .locals 6
 
     const-string v3, "native"
 
@@ -70,29 +67,35 @@ SHOW = f"""    .locals 4
 
     invoke-interface {{v0}}, Lspi/fd1;->getView()Landroid/view/View;
 
-    move-result-object v0
+    move-result-object v1
 
-    iget-object v1, p1, Lcom/autonavi/gbl/guide/model/LaneInfo;->backLane:Ljava/util/ArrayList;
+    iget-object v2, p1, Lcom/autonavi/gbl/guide/model/LaneInfo;->backLane:Ljava/util/ArrayList;
 
-    iget-object v2, p1, Lcom/autonavi/gbl/guide/model/LaneInfo;->frontLane:Ljava/util/ArrayList;
+    iget-object v3, p1, Lcom/autonavi/gbl/guide/model/LaneInfo;->frontLane:Ljava/util/ArrayList;
+
+    iget-object v4, p1, Lcom/autonavi/gbl/guide/model/LaneInfo;->backLaneType:Ljava/util/ArrayList;
 
     invoke-virtual {{p0}}, {BASE}->isLongPreviewMode()Z
 
-    move-result v3
+    move-result v5
 
-    if-nez v3, :cond_mask
+    if-nez v5, :cond_mask
 
     invoke-virtual {{p0}}, {BASE}->getPreviewMode()Z
 
-    move-result v3
+    move-result v5
 
     :cond_mask
 
-    invoke-static {{p0, v0, v1, v2, v3}}, {VIEW}->show(Ljava/lang/Object;Landroid/view/View;Ljava/util/List;Ljava/util/List;Z)V
+    move-object v0, p0
+
+    invoke-static/range {{v0 .. v5}}, {VIEW}->show(Ljava/lang/Object;Landroid/view/View;Ljava/util/List;Ljava/util/List;Ljava/util/List;Z)V
 
     return-void
 
     :cond_return
+    {HIDE}
+
     const-string v0, "RoadLaneView"
 
     invoke-static {{v0, v3}}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I
@@ -124,18 +127,63 @@ def patch_presenter(text: str) -> str:
             hook = f'invoke-static {{p0}}, {VIEW}->pause(Ljava/lang/Object;)V'
         text = _replace(text, match[0], f'{match[0]}\n    {hook}\n')
     anchor = '    iget v6, v6, Lcom/autonavi/gbl/guide/model/TimeAndDist;->dist:I\n\n    int-to-long v13, v6'
-    # The first callback often precedes the end of the route preview. v13..v15
-    # are overwritten immediately below. A reroute request alone (e.g. traffic
-    # refresh type 14) does not imply that the selected path changed.
+    # 单独使用局部寄存器读取路口距离，原厂 v6 始终保留整条路线的剩余距离。
+    marker = '.method private resetCarPosition()V'
+    progress = f""".method private progressLane(IZ)V
+    .locals 4
+
+    iget-object v0, p0, {BASE}->mCurNaviInfo:Lcom/autonavi/gbl/guide/model/NaviInfo;
+
+    iget-wide v1, v0, Lcom/autonavi/gbl/guide/model/NaviInfo;->pathID:J
+
+    :try_start_segment
+    iget-object v0, v0, Lcom/autonavi/gbl/guide/model/NaviInfo;->NaviInfoData:Ljava/util/ArrayList;
+
+    if-eqz v0, :cond_progress
+
+    invoke-virtual {{v0}}, Ljava/util/ArrayList;->isEmpty()Z
+
+    move-result v3
+
+    if-nez v3, :cond_progress
+
+    const/4 v3, 0x0
+
+    invoke-virtual {{v0, v3}}, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Lcom/autonavi/gbl/guide/model/NaviInfoPanel;
+
+    iget-object v0, v0, Lcom/autonavi/gbl/guide/model/NaviInfoPanel;->segmentRemain:Lcom/autonavi/gbl/guide/model/TimeAndDist;
+
+    iget v0, v0, Lcom/autonavi/gbl/guide/model/TimeAndDist;->dist:I
+    :try_end_segment
+    .catch Ljava/lang/RuntimeException; {{:try_start_segment .. :try_end_segment}} :catch_segment
+
+    if-ltz v0, :cond_progress
+
+    move p1, v0
+
+    goto :goto_progress
+
+    :catch_segment
+    move-exception v0
+
+    :cond_progress
+    :goto_progress
+    invoke-static {{p0, p1, v1, v2, p2}}, {VIEW}->progress(Ljava/lang/Object;IJZ)V
+
+    return-void
+.end method
+
+"""
+    text = _replace(text, marker, progress + marker)
     update = f"""    invoke-static {{v0}}, {VIEW}->hasGuidance(Ljava/lang/Object;)Z
 
     move-result v13
 
     if-eqz v13, :cond_no_guidance
-
-    iget-object v13, v0, {BASE}->mCurNaviInfo:Lcom/autonavi/gbl/guide/model/NaviInfo;
-
-    iget-wide v13, v13, Lcom/autonavi/gbl/guide/model/NaviInfo;->pathID:J
 
     instance-of v15, v0, {NAV}
 
@@ -171,7 +219,7 @@ def patch_presenter(text: str) -> str:
     :cond_sd_update
     :goto_sd_update
 
-    invoke-static {{v0, v6, v13, v14, v15}}, {VIEW}->progress(Ljava/lang/Object;IJZ)V
+    invoke-direct {{v0, v6, v15}}, {BASE}->progressLane(IZ)V
 
     :cond_no_guidance
     int-to-long v13, v6"""
@@ -179,13 +227,13 @@ def patch_presenter(text: str) -> str:
 
 
 def patch_navigation(text: str) -> str:
-    # The concrete navigation presenter overrides onStop without calling super.
+    # 子类重写了 onStop，未调用父类。
     anchor = '.method public onStop()V\n    .locals 4\n\n    const/4 v0, 0x0'
     return _replace(text, anchor, anchor.replace('    const/4', f'    {HIDE}\n\n    const/4'))
 
 
 def patch_listener(text: str) -> str:
-    # en0 owns the native HD transition. Never replace its decisions.
+    # 保留原厂高清车道切换决策。
     anchor = '    iput-boolean p1, v2, Lcom/autosdk/drive/navi/presenter/LaneControl;->c:Z'
     if VIEW in text:
         raise RuntimeError('Lane listener already patched')

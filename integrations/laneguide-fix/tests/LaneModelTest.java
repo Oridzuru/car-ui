@@ -5,7 +5,7 @@ import java.util.List;
 
 public class LaneModelTest {
     public static void main(String[] args) {
-        // WGS84 fixture. The reference is the centre of lane 3, lanes count from the left.
+        // WGS84 样本，参考线为左起第 3 道中心。
         LaneProjection northbound = new LaneProjection(new double[]{114, 114}, new double[]{22, 22.01});
         double east = 3.6 / (111195.0 * Math.cos(Math.toRadians(22)));
         assert Math.abs(northbound.match(114, 22.002, 5) - 3) < .01;
@@ -18,12 +18,25 @@ public class LaneModelTest {
         assert Math.abs(west.match(113.999, 22 + 3.6 / 111195.0, 4) - 4) < .01;
         assert LaneProjection.number(3.48) == 0;
         assert LaneProjection.number(3.1) == 3;
-        // Shenzhen G4 and Beihuan, actual ordinary LaneInfo callbacks on API 29.
+        // 深圳 G4 和北环的普通车道回调样本。
         List<Integer> five = asList(0, 0, 0, 0, 0);
         LaneModel g4 = LaneModel.read(five, asList(0, 0, 0, 255, 255));
         assert g4.count() == 5 && g4.recommended == 3;
         assert g4.selected[2] && !g4.selected[3];
         assert g4.label.equals("左侧 3 条");
+        List<Integer> front = asList(0, 0, 0, 255, 255);
+        LaneModel bus = LaneModel.read(five, front, asList(1,0,0,0,0));
+        assert bus.selected[0] && bus.directions[0] == LaneModel.STRAIGHT && bus.types[0] == 1;
+        assert bus.recommended == g4.recommended && bus.label.equals(g4.label);
+        assert !bus.sameTopology(g4);
+        assert bus.sameTopology(LaneModel.read(five, front, asList((byte)1,0,0,0,0)));
+        assert g4.sameTopology(LaneModel.read(five, front, asList(1,0)));
+        assert g4.sameTopology(LaneModel.read(five, front, asList(null,0,0,0,0)));
+        assert !g4.sameTopology(LaneModel.read(asList(2,0,0,0,0), front));
+        assert !g4.sameTopology(LaneModel.read(asList(13,0,0,0,0), front));
+        assert !g4.sameTopology(LaneModel.read(five, five));
+        assert !LaneModel.read(asList(2,0), asList(0,255)).sameTopology(
+                LaneModel.read(asList(2,0), asList(1,255)));
         LaneModel north = LaneModel.read(asList(0,0,0,0,3), asList(0,0,0,0,255));
         assert north.recommended == 4 && north.directions[4] == LaneModel.RIGHT;
         LaneModel empty = LaneModel.read(asList(0,0,0,22), asList(0,0,0,255));

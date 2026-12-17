@@ -147,6 +147,8 @@ def compile_patched_manifest(input_apk: Path, work_dir: Path) -> tuple[bytes, di
     ET.register_namespace('android', ANDROID_NS[1:-1])
     tree = ET.parse(manifest_xml)
     manifest_stats = patch_manifest_tree(tree.getroot())
+    if tree.getroot().find('application').get(ANDROID_NS + 'extractNativeLibs') != 'true':
+        raise RuntimeError('原生库压缩要求安装时解压到 nativeLibraryDir')
     tree.write(manifest_xml, encoding='utf-8', xml_declaration=True)
 
     manifest_only_apk = work_dir / 'manifest-compiled.apk'
@@ -161,6 +163,40 @@ def compile_patched_manifest(input_apk: Path, work_dir: Path) -> tuple[bytes, di
     ])
     with zipfile.ZipFile(manifest_only_apk) as zf:
         return zf.read('AndroidManifest.xml'), manifest_stats
+
+
+def is_arm64_library(name: str) -> bool:
+    return name.startswith('lib/arm64-v8a/') and name.count('/') == 2 and name.endswith('.so')
+
+
+def repack(input_apk: Path, unsigned_apk: Path, replacements: dict[str, bytes], road: bytes) -> int:
+    """保留原包资源与元数据，仅替换受控条目并重压缩安装时解出的库。"""
+    preserved_count = 0
+    with zipfile.ZipFile(input_apk, 'r') as src_zf, zipfile.ZipFile(unsigned_apk, 'w') as dst_zf:
+        if ROAD_DEX in src_zf.namelist():
+            raise RuntimeError(f'Input already contains {ROAD_DEX}')
+        dst_zf.writestr(zipfile.ZipInfo(ROAD_DEX), road, compress_type=zipfile.ZIP_DEFLATED)
+        for info in src_zf.infolist():
+            name = info.filename
+            if name.startswith('META-INF/') and (
+                name.endswith(('.RSA', '.DSA', '.EC', '.SF')) or name == 'META-INF/MANIFEST.MF'
+            ):
+                continue
+            zi = zipfile.ZipInfo(filename=name, date_time=info.date_time)
+            zi.compress_type = info.compress_type
+            zi.external_attr = info.external_attr
+            zi.create_system = info.create_system
+            if name in replacements:
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                dst_zf.writestr(zi, replacements[name])
+            else:
+                data = src_zf.read(info)
+                if is_arm64_library(name):
+                    dst_zf.writestr(zi, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+                else:
+                    dst_zf.writestr(zi, data)
+                preserved_count += 1
+    return preserved_count
 
 
 def build(output_path: Path | None = None) -> Path:
@@ -245,32 +281,12 @@ def build(output_path: Path | None = None) -> Path:
             f'Changed smali set mismatch:\n  actual={sorted(changed_smali)}\n  expected={list(EXPECTED_CHANGED_SMALI)}'
         )
 
-    # 3. 流式重封装 APK：严格保留 resources.arsc / .so / assets 等全部未改动条目的原始字节与压缩属性
+    # 3. 仅重压缩 ARM64 原生库，保留资源的压缩方式。
     road = compile_road_lane(TMP_ROOT / 'road_lane')
     unsigned_apk = TMP_ROOT / 'laneguide-fixed-unsigned.apk'
-    preserved_count = 0
-    with zipfile.ZipFile(input_apk, 'r') as src_zf, zipfile.ZipFile(unsigned_apk, 'w') as dst_zf:
-        if ROAD_DEX in src_zf.namelist():
-            raise RuntimeError(f'Input already contains {ROAD_DEX}')
-        dst_zf.writestr(zipfile.ZipInfo(ROAD_DEX), road, compress_type=zipfile.ZIP_DEFLATED)
-        for info in src_zf.infolist():
-            name = info.filename
-            if name.startswith('META-INF/') and (
-                name.endswith(('.RSA', '.DSA', '.EC', '.SF')) or name == 'META-INF/MANIFEST.MF'
-            ):
-                continue
-            zi = zipfile.ZipInfo(filename=name, date_time=info.date_time)
-            zi.compress_type = info.compress_type
-            zi.external_attr = info.external_attr
-            zi.create_system = info.create_system
-            if name in replacements:
-                zi.compress_type = zipfile.ZIP_DEFLATED
-                dst_zf.writestr(zi, replacements[name])
-            else:
-                dst_zf.writestr(zi, src_zf.read(name))
-                preserved_count += 1
+    preserved_count = repack(input_apk, unsigned_apk, replacements, road)
 
-    # 4. 页对齐（兼容 targetSdk=30 未压缩 resources.arsc 4 字节对齐与 arm64 .so 页对齐）并签名
+    # 4. 对齐所有未压缩条目并签名。
     aligned_apk = TMP_ROOT / 'laneguide-fixed-aligned.apk'
     run([BT / 'zipalign', '-f', '-p', '4', unsigned_apk, aligned_apk])
     if target_apk.exists():

@@ -2445,7 +2445,7 @@ def _patch_byd_auto_hub(text: str) -> str:
 
 
 def _patch_byd_auto_speed(text: str) -> str:
-    """恢复实车 CAN 真实轮速优先（代理就绪、样本新鲜 <=3s 且 0<=v<282），无 BYD 框架或异常时零崩溃无缝回退 PortableSpeed.kmh()。"""
+    """定位脉冲只接受新鲜的 121 轮速回调，表显和 GPS 回退仅供界面使用。"""
     fields_before = """.field private interSpotLimited:I
 
 .field private lastSpeedTime:J"""
@@ -2453,10 +2453,13 @@ def _patch_byd_auto_speed(text: str) -> str:
 
 .field private lastCanDeviceMs:J
 
-.field private lastCanRealMs:J
+.field private volatile lastCanRealMs:J
 
 .field private lastSpeedTime:J"""
     text = replace_once(text, fields_before, fields_after, 'BydAutoSpeed.fields')
+
+    text = replace_once(text, '.field private speedFromReal:D', '.field private volatile speedFromReal:D',
+                        'BydAutoSpeed.speedFromReal')
 
     power_field_before = """.field private final onSpeedSignalChangeListener:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoStatisticProxy$OnSpeedSignalChangeListener;
 
@@ -2633,10 +2636,23 @@ def _patch_byd_auto_speed(text: str) -> str:
 
     invoke-virtual {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->notifySpeedChanged()V"""
     text = replace_once(text, real_cb_before, real_cb_after, 'BydAutoSpeed.lambda$new$2_ts')
+    # 收到明确无效的轮速时立即作废旧样本，无需再等三秒。
+    tail = """    :cond_1
+    :goto_1
+    return-void
+.end method
+
+.method private synthetic lambda$new$3(D)V"""
+    invalid = """    :cond_1
+    const-wide/16 v0, 0x0
+
+    iput-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
+"""
+    text = replace_once(text, tail, tail.replace('    :cond_1', invalid), 'BydAutoSpeed.real_tail')
 
     read_before = """.method private tryNotifyListeners()V"""
-    read_after = """.method private readCanSpeed(Z)D
-    .locals 12
+    read_after = """.method private readCanSpeed()D
+    .locals 13
 
     :try_start_0
     iget-object v1, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
@@ -2657,80 +2673,15 @@ def _patch_byd_auto_speed(text: str) -> str:
 
     const-wide/16 v10, 0x0
 
-    if-eqz p1, :cond_2
-
-    iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
-
-    iget-wide v4, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
-
-    invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
-
-    move-result p1
-
-    if-eqz p1, :cond_0
-
-    iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
-
-    return-wide v0
-
-    :cond_0
     iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
 
     iget-wide v4, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanDeviceMs:J
 
     invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
 
-    move-result p1
+    move-result v12
 
-    if-eqz p1, :cond_1
-
-    iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
-    :try_end_0
-    .catchall {:try_start_0 .. :try_end_0} :catchall_1
-
-    return-wide v0
-
-    :cond_1
-    :try_start_1
-    invoke-virtual {v1}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->getCurrentSpeedDouble()D
-
-    move-result-wide v2
-    :try_end_1
-    .catchall {:try_start_1 .. :try_end_1} :catchall_0
-
-    goto :goto_0
-
-    :catchall_0
-    move-exception v0
-
-    const-wide/high16 v2, -0x4010000000000000L    # -1.0
-
-    :goto_0
-    cmpl-double p1, v2, v10
-
-    if-ltz p1, :cond_4
-
-    cmpg-double p1, v2, v8
-
-    if-gez p1, :cond_4
-
-    :try_start_2
-    iput-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
-
-    iput-wide v6, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
-
-    return-wide v2
-
-    :cond_2
-    iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
-
-    iget-wide v4, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanDeviceMs:J
-
-    invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
-
-    move-result p1
-
-    if-eqz p1, :cond_3
+    if-eqz v12, :cond_3
 
     iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
 
@@ -2743,9 +2694,9 @@ def _patch_byd_auto_speed(text: str) -> str:
 
     invoke-static/range {v2 .. v7}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
 
-    move-result p1
+    move-result v12
 
-    if-eqz p1, :cond_4
+    if-eqz v12, :cond_4
 
     iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
 
@@ -2756,19 +2707,19 @@ def _patch_byd_auto_speed(text: str) -> str:
 
     move-result-wide v0
 
-    cmpl-double p1, v0, v10
+    cmpl-double v12, v0, v10
 
-    if-ltz p1, :cond_5
+    if-ltz v12, :cond_5
 
-    cmpg-double p1, v0, v8
+    cmpg-double v12, v0, v8
 
-    if-gez p1, :cond_5
+    if-gez v12, :cond_5
 
     iput-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromDevice:D
 
     iput-wide v6, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanDeviceMs:J
-    :try_end_2
-    .catchall {:try_start_2 .. :try_end_2} :catchall_1
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_1
 
     return-wide v0
 
@@ -2798,9 +2749,7 @@ def _patch_byd_auto_speed(text: str) -> str:
     cur_after = """.method public currentSpeed()D
     .locals 2
 
-    const/4 v0, 0x0
-
-    invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D
+    invoke-direct {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed()D
 
     move-result-wide v0
 
@@ -2820,9 +2769,7 @@ def _patch_byd_auto_speed(text: str) -> str:
     cached_after = """.method public getCachedSpeed()D
     .locals 2
 
-    const/4 v0, 0x0
-
-    invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D
+    invoke-direct {p0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed()D
 
     move-result-wide v0
 
@@ -2966,14 +2913,44 @@ def _patch_byd_auto_speed(text: str) -> str:
 
     return-wide v0
 .end method"""
+    # 直接查询接口不附采样时间，不能用查询时间给过期的轮速续期。
     real_after = """.method public realSpeed()D
-    .locals 2
+    .locals 6
 
-    const/4 v0, 0x1
+    :try_start_0
+    iget-object v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedProxy:Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;
 
-    invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D
+    if-eqz v0, :cond_invalid
 
-    move-result-wide v0
+    invoke-virtual {v0}, Lcom/autosdk/bussiness/vehicle/proxy/BydAutoSpeedProxy;->isReady()Z
+
+    move-result v0
+
+    if-eqz v0, :cond_invalid
+
+    iget-wide v2, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->lastCanRealMs:J
+
+    iget-wide v0, p0, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->speedFromReal:D
+
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+
+    move-result-wide v4
+
+    invoke-static/range {v0 .. v5}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->isFreshCanSpeed(DJJ)Z
+
+    move-result v2
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    if-eqz v2, :cond_invalid
+
+    return-wide v0
+
+    :catchall_0
+    move-exception v0
+
+    :cond_invalid
+    sget-wide v0, Ljava/lang/Double;->NaN:D
 
     return-wide v0
 .end method"""
@@ -3101,7 +3078,23 @@ def _patch_location_controller(text: str) -> str:
     after = """    iget-object p5, p0, Lcom/autosdk/bussiness/location/LocationController;->mPosService:Lcom/autonavi/gbl/pos/PosService;
 
     invoke-virtual {p5, v0, p4}, Lcom/autonavi/gbl/pos/PosService;->signalRecordSwitch(ZLcom/autonavi/gbl/pos/model/LocLogConf;)V"""
-    return replace_once(text, before, after, 'LocationController.signalRecordSwitch')
+    text = replace_once(text, before, after, 'LocationController.signalRecordSwitch')
+    # 原厂接口缺失时传 -999，轮速过期时传 NaN。两者均丢弃，保留 R 档负速度和真实零速。
+    entry = """.method public setSpeed(DIJ)V
+    .locals 3"""
+    guard = """
+    const-wide/16 v0, -0x3e7
+
+    long-to-double v0, v0
+
+    cmpl-double v0, p1, v0
+
+    if-gtz v0, :cond_valid_speed
+
+    return-void
+
+    :cond_valid_speed"""
+    return replace_once(text, entry, entry + '\n' + guard, 'LocationController.setSpeed')
 
 
 def _patch_auto_application(text: str) -> str:

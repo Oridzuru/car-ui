@@ -155,18 +155,32 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
     }
 
     public static void show(Object presenter, View root, List<?> back, List<?> front, boolean preview) {
+        show(presenter, root, back, front, null, preview);
+    }
+
+    public static void show(Object presenter, View root, List<?> back, List<?> front,
+                            List<?> laneTypes, boolean preview) {
         if (Looper.myLooper() != Looper.getMainLooper()) return;
         RoadLaneView previous = active.get();
-        if (previous != null) previous.remove();
-        Log.d(TAG, root == null ? "no host" : "host=" + root.getClass().getSimpleName() +
-                " " + root.getWidth() + "x" + root.getHeight() + " shown=" + root.isShown() +
-                " attached=" + root.isAttachedToWindow());
-        if (!(root instanceof ViewGroup) || !root.isShown() || !root.isAttachedToWindow()) return;
-        LaneModel model = LaneModel.read(back, front);
-        if (model == null) {
-            Log.d(TAG, "unsupported directions");
-            return;
+        LaneModel model = root instanceof ViewGroup && root.isShown() && root.isAttachedToWindow()
+                ? LaneModel.read(back, front, laneTypes) : null;
+        if (previous != null) {
+            if (model != null && previous.owner.get() == presenter && previous.host == root
+                    && previous.lanes.sameTopology(model)) {
+                previous.updated = SystemClock.uptimeMillis();
+                previous.setVisibility(preview ? INVISIBLE : VISIBLE);
+                previous.removeCallbacks(previous);
+                previous.postDelayed(previous, STALE_MS);
+                if (preview) previous.removeCallbacks(previous.nextFrame);
+                else if (previous.replay != null) {
+                    previous.sampleLane(previous.updated);
+                    previous.invalidate();
+                }
+                return;
+            }
+            previous.remove();
         }
+        if (model == null) return;
         RoadLaneView view = new RoadLaneView(presenter, (ViewGroup) root, model);
         if (!view.place()) return;
         active = new WeakReference<>(view);
@@ -197,7 +211,7 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         return view != null && view.owner.get() == presenter;
     }
 
-    /** 仅根据连续两次实测距离移动标线。 */
+    /** 普通引导仅更新生命周期，回放才根据距离移动标线。 */
     public static void progress(Object presenter, int metres, long pathId, boolean preview) {
         RoadLaneView view = active.get();
         if (view == null || view.owner.get() != presenter || Looper.myLooper() != Looper.getMainLooper()) return;
@@ -211,8 +225,13 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         long now = SystemClock.uptimeMillis();
         double lastLane = view.lane;
         if (view.replay != null) view.sampleLane(now);
-        view.from = view.offset(now) % 24;
-        view.target = view.from + (delta > 0 && delta < 80 ? delta : 0);
+        if (Double.isNaN(view.lane)) {
+            view.from = view.target = 0;
+            if (!Double.isNaN(lastLane)) view.removeCallbacks(view.nextFrame);
+        } else {
+            view.from = view.offset(now) % 24;
+            view.target = view.from + (delta > 0 && delta < 80 ? delta : 0);
+        }
         view.remaining = metres;
         view.updated = now;
         if (!preview && (view.target != view.from || Double.compare(lastLane, view.lane) != 0)) {
@@ -244,6 +263,7 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
     }
 
     private int frameDelay(long now) {
+        if (Double.isNaN(lane)) return 0;
         if (moving(now)) return 33;
         return from != target && now - updated < 1000 ? 66 : 0;
     }
@@ -422,6 +442,19 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         return p;
     }
 
+    // 普通引导放在箭尾下方的宽处，回放时移到箭头上方给车模留空。
+    private void drawBusBadge(Canvas c, float center, boolean replaying) {
+        float y = replaying ? 86 : 258;
+        float x = 300 + center * span(y);
+        float size = Math.min(replaying ? 15 : 21, (span(y) / lanes.count() - 4) / 1.25f);
+        float w = size * 1.18f, h = size * .62f;
+        paint.setColor(0xcd10354b);
+        c.drawRoundRect(x - w, y - h, x + w, y + h, 5, 5, paint);
+        text.setTextSize(size);
+        text.setColor(0xffbce4fa);
+        c.drawText("公交", x - text.measureText("公交") / 2, y - (text.ascent() + text.descent()) / 2, text);
+    }
+
     private void drawArrows(Canvas c, boolean replaying) {
         int n = lanes.count();
         float y = replaying ? 141 : 187;
@@ -430,8 +463,11 @@ public final class RoadLaneView extends View implements Runnable, View.OnLayoutC
         float width = Math.min(1.16f, 2 * span(y - 42 * height) / n / 96);
         height = Math.min(height, 1.25f * width);
         for (int i = 0; i < n; i++) {
-            if (mainArrows[i] == null) continue;
             float center = -1 + (2f * i + 1) / n;
+            if (lanes.types[i] == 1 && lanes.special[i] != LaneModel.SPECIAL_BUS) {
+                drawBusBadge(c, center, replaying);
+            }
+            if (mainArrows[i] == null) continue;
             c.save();
             c.translate(300 + center * span(y), y);
             c.skew(center * (near - far) / DEPTH, 0);

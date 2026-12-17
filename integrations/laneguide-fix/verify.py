@@ -16,7 +16,7 @@ sys.path.insert(0, str(PROJECT / 'scripts'))
 sys.path.insert(0, str(HERE))
 
 from project import APKTOOL, BT, JAVA_HOME, digest, run  # noqa: E402
-from build import ensure_dextool, reset_tmp_dir  # noqa: E402
+from build import ensure_dextool, is_arm64_library, reset_tmp_dir  # noqa: E402
 from road_lane import LISTENER, PRESENTER, ROAD_DEX, VIEW, compile_road_lane  # noqa: E402
 from patch import (  # noqa: E402
     ANDROID_NS,
@@ -100,6 +100,44 @@ def build_signing_cert_comparison(input_cert_sha256: str, output_cert_sha256: st
     }
 
 
+def verify_entries(src_zf: zipfile.ZipFile, dst_zf: zipfile.ZipFile) -> tuple[int, dict]:
+    """逐条对账未修改的内容，单独核查原生库集合、压缩方式和摘要。"""
+    src = set(src_zf.namelist())
+    dst = set(dst_zf.namelist())
+    assert len(dst) == len(dst_zf.infolist()), '产物存在重名条目'
+    libraries = {name for name in src if is_arm64_library(name)}
+    assert len(libraries) == 33 and libraries == {name for name in dst if is_arm64_library(name)}, 'ARM64 库集合异常'
+    assert dst_zf.getinfo('resources.arsc').compress_type == zipfile.ZIP_STORED, 'resources.arsc 必须保持未压缩'
+    assert {name for name in dst - src if not name.startswith('META-INF/')} == {ROAD_DEX}
+    checked = 0
+    hashes = {}
+    for info in src_zf.infolist():
+        name = info.filename
+        if name.startswith('META-INF/'):
+            continue
+        assert name in dst, f'产物缺少条目 {name}'
+        if name == 'AndroidManifest.xml' or name in TARGET_DEX_TO_DIR:
+            continue
+        method = dst_zf.getinfo(name).compress_type
+        if name in libraries:
+            assert method == zipfile.ZIP_DEFLATED, f'未压缩原生库 {name}'
+            before, after = src_zf.read(name), dst_zf.read(name)
+            hashes[name] = sha256_bytes(after)
+            assert hashes[name] == sha256_bytes(before), f'原生库摘要变化 {name}'
+            assert after == before, f'原生库内容变化 {name}'
+            del before, after
+        else:
+            assert method == info.compress_type, f'意外更改压缩方式 {name}'
+            assert dst_zf.read(name) == src_zf.read(name), f'条目内容变化 {name}'
+        checked += 1
+    return checked, {
+        'count': len(libraries),
+        'input_bytes': sum(src_zf.getinfo(n).compress_size for n in libraries),
+        'output_bytes': sum(dst_zf.getinfo(n).compress_size for n in libraries),
+        'sha256': hashes,
+    }
+
+
 def verify(apk_arg: Path | str | None = None) -> dict:
     """对产出的精修 APK 与车机原始包执行端到端一致性与边界验证。"""
     ensure_assertions_enabled()
@@ -131,26 +169,12 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert f"package: name='{PACKAGE}'" in badging_log.read_text(encoding='utf-8')
 
     # 2. 逐条目核查 ZIP 容器：除 Manifest、签名与目标 DEX 外，其余条目必须逐字节无损一致
-    allowed_modified = {'AndroidManifest.xml', *TARGET_DEX_TO_DIR.keys()}
-    preserved_checked = 0
     with zipfile.ZipFile(original, 'r') as src_zf, zipfile.ZipFile(apk, 'r') as dst_zf:
         assert dst_zf.testzip() is None
-        assert len(dst_zf.namelist()) == len(set(dst_zf.namelist()))
-        assert dst_zf.getinfo('resources.arsc').compress_type == zipfile.ZIP_STORED, 'resources.arsc must remain STORED'
-        added = set(dst_zf.namelist()) - set(src_zf.namelist())
-        assert {name for name in added if not name.startswith('META-INF/')} == {ROAD_DEX}
+        preserved_checked, libraries = verify_entries(src_zf, dst_zf)
         road = dst_zf.read(ROAD_DEX)
         assert road == compile_road_lane(VERIFY_TMP / 'road_lane')
         assert record['added_dex'] == {'dex': ROAD_DEX, 'sha256': sha256_bytes(road)}
-        for info in src_zf.infolist():
-            name = info.filename
-            if name.startswith('META-INF/'):
-                continue
-            assert name in dst_zf.namelist(), f'Missing entry in patched APK: {name}'
-            if name in allowed_modified:
-                continue
-            assert dst_zf.read(name) == src_zf.read(name), f'Unintended byte change in entry: {name}'
-            preserved_checked += 1
 
     # 3. 独立解码 Manifest 并验证权限、CATEGORY_HOME 移除及拼写修正
     decoded_manifest_dir = VERIFY_TMP / 'decoded_manifest'
@@ -173,6 +197,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
 
     app_elem = manifest.find('application')
     assert app_elem is not None
+    assert app_elem.get(ANDROID_NS + 'extractNativeLibs') == 'true', '安装时必须解压原生库'
     main_act = next(a for a in app_elem.findall('activity') if a.get(ANDROID_NS + 'name') == MAIN_ACTIVITY)
     main_cats = {
         c.get(ANDROID_NS + 'name')
@@ -230,7 +255,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert '.catchall' in hub_init
 
     speed = (patched_smali_root / 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali').read_text(encoding='utf-8')
-    assert '.method private readCanSpeed(Z)D' in speed and 'isFreshCanSpeed(DJJ)Z' in speed
+    assert '.method private readCanSpeed()D' in speed and 'isFreshCanSpeed(DJJ)Z' in speed
     assert '0xbb8' in speed and 'PortableSpeed;->kmh()D' in speed
 
     proxy = (patched_smali_root / 'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali').read_text(encoding='utf-8')
@@ -289,6 +314,10 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         **cert_comparison,
         'signature_alignment_crc': 'PASS',
         'resources_arsc_stored': 'PASS',
+        'extract_native_libs': True,
+        'arm64_libraries': libraries,
+        'input_apk_bytes': original.stat().st_size,
+        'output_apk_bytes': apk.stat().st_size,
         'preserved_entries_checked': preserved_checked,
         'smali_classes_audited': total_classes_checked,
         'bounded_modified_classes': len(verified_changed),

@@ -68,6 +68,9 @@ LOGCAT_WHITELIST_FILTERS = (
     'BydAutoHub:V',
     'BydAutoSpeed:V',
     'PosServiceManager:V',
+    'k82:V',
+    'VelocityPulse:V',
+    'BaseSensorController:V',
     'BydLaneObserverImp:V',
     '*:S',
 )
@@ -112,9 +115,16 @@ RE_LNDS_DISTANCE = re.compile(
     re.IGNORECASE,
 )
 RE_BYD_HUB_INIT = re.compile(r'\bBydAutoHub\s+initialize\s+(success|failure)\b', re.IGNORECASE)
-RE_POS_MANAGER = re.compile(r'\bPosServiceManager\b')
-RE_POS_LOC_TYPE = re.compile(r'\blocType\s*[:=]\s*(\d+)\b', re.IGNORECASE)
-RE_POS_LANE_ALG = re.compile(r'\blaneAlgType\s*[:=]\s*(\d+)\b', re.IGNORECASE)
+RE_POS_MANAGER = re.compile(r'\b(?:PosServiceManager|k82)\b')
+RE_POS_LOC_TYPE = re.compile(r'\blocType"?\s*[:=]\s*(\d{1,3})(?![\w.])', re.IGNORECASE)
+RE_POS_LANE_ALG = re.compile(r'\blaneAlgType"?\s*[:=]\s*(\d{1,3})(?![\w.])', re.IGNORECASE)
+RE_POS_FUNCS = re.compile(r'\bfuncs"?\s*[:=]\s*(0x[0-9a-f]{1,8}|\d{1,10})(?![\w.])', re.IGNORECASE)
+RE_ANGLE_ROW = re.compile(r'\bhasAngleRow\s*[:=]\s*(true|false)\b', re.IGNORECASE)
+RE_ANGLE_SOURCE = re.compile(
+    r'(?:\b(?:mount|install)AngleSource|安装角来源)"?\s*[:=：]\s*"?(sp|preferences|default|sensor|factory)\b',
+    re.IGNORECASE,
+)
+RE_ANGLE_SP = re.compile(r'\bdrBackAngle(?:Yaw|Roll|Pitch)Sp\b|安装角数据[：:]\s*pitch', re.IGNORECASE)
 RE_PORTABLE_RECOVERY = re.compile(r'\bPortableLaneRecovery\b')
 RE_RECOVERY_STOP = re.compile(r'\b(?:stop|skip|terminal|abort|give\s*up)\b', re.IGNORECASE)
 
@@ -560,7 +570,12 @@ def parse_logcat_lines(lines: Iterable[str], *, max_events: int = 50) -> dict[st
 
     hub_init_results: list[str] = []
     byd_speed_hits = 0
+    velocity_hits = 0
+    sensor_controller_hits = 0
     pos_manager_hits = 0
+    pos_funcs: set[int] = set()
+    angle_sources: Counter[str] = Counter()
+    angle_rows: Counter[str] = Counter()
     pos_loc_types: set[int] = set()
     pos_lane_alg_types: set[int] = set()
     recovery_hits = 0
@@ -694,8 +709,12 @@ def parse_logcat_lines(lines: Iterable[str], *, max_events: int = 50) -> dict[st
             hub_init_results.append(res)
             _add_event(f'BydAutoHub: initialize={res}')
 
-        if 'BydAutoSpeed' in line:
+        if re.search(r'\bBydAutoSpeed\b', line):
             byd_speed_hits += 1
+        if re.search(r'\bVelocityPulse\b', line):
+            velocity_hits += 1
+        if re.search(r'\bBaseSensorController\b', line):
+            sensor_controller_hits += 1
 
         if RE_POS_MANAGER.search(line):
             pos_manager_hits += 1
@@ -703,6 +722,18 @@ def parse_logcat_lines(lines: Iterable[str], *, max_events: int = 50) -> dict[st
                 pos_loc_types.add(int(lt.group(1)))
             if la := RE_POS_LANE_ALG.search(line):
                 pos_lane_alg_types.add(int(la.group(1)))
+            if mask := RE_POS_FUNCS.search(line):
+                value = mask.group(1)
+                bits = int(value, 16 if value.lower().startswith('0x') else 10)
+                if bits <= 0xffffffff:
+                    pos_funcs.add(bits)
+            # 原厂 k82.d 从偏好读取安装角，缺失时取零，日志无法区分是否已标定。
+            if row := RE_ANGLE_ROW.search(line):
+                angle_rows[row.group(1).lower()] += 1
+            if source := RE_ANGLE_SOURCE.search(line):
+                angle_sources[source.group(1).lower()] += 1
+            elif RE_ANGLE_SP.search(line):
+                angle_sources['preferences_or_default'] += 1
 
         # 3. 原生车道状态与单车道诊断
         if m := RE_NAVI_DIAGNOSIS.search(line):
@@ -743,10 +774,15 @@ def parse_logcat_lines(lines: Iterable[str], *, max_events: int = 50) -> dict[st
         'vehicle': {
             'byd_hub_init_results': hub_init_results,
             'byd_speed_log_hits': byd_speed_hits,
+            'velocity_pulse_log_hits': velocity_hits,
+            'base_sensor_controller_log_hits': sensor_controller_hits,
         },
         'positioning': {
             'pos_service_manager_hits': pos_manager_hits,
             'loc_types': sorted(pos_loc_types),
+            'funcs': sorted(pos_funcs),
+            'mount_angle_source_hits': dict(angle_sources),
+            'has_angle_row_hits': dict(angle_rows),
             'lane_alg_types': sorted(pos_lane_alg_types),
         },
         'lane': {
@@ -1128,6 +1164,19 @@ def format_report_text(report: dict[str, Any]) -> str:
     lines.append(
         f"车道信号: NaviDiagnosis={lane['navi_diagnosis_counts']} | "
         f"enterLane(true/false)={lane['lane_enter_true_count']}/{lane['lane_enter_false_count']}"
+    )
+
+    pos = report['logs']['positioning']
+    vehicle = report['logs']['vehicle']
+    lines.append(
+        f"定位日志命中 PosServiceManager/k82={pos['pos_service_manager_hits']} | locType={pos['loc_types']} | "
+        f"funcs={[hex(v) for v in pos['funcs']]} | laneAlgType={pos['lane_alg_types']} | "
+        f"安装角来源={pos['mount_angle_source_hits']} | hasAngleRow={pos['has_angle_row_hits']}"
+    )
+    lines.append(
+        f"车身日志命中 BydAutoSpeed={vehicle['byd_speed_log_hits']} | "
+        f"VelocityPulse={vehicle['velocity_pulse_log_hits']} | "
+        f"BaseSensorController={vehicle['base_sensor_controller_log_hits']}"
     )
 
     lines.append('--- 判定依据 ---')

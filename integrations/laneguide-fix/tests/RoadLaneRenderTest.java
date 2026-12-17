@@ -27,6 +27,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
@@ -45,11 +46,13 @@ import static org.robolectric.Shadows.shadowOf;
 public class RoadLaneRenderTest {
     private static final List<Integer> BACK = asList(1, 2, 0, 4, 3);
     private static final List<Integer> FRONT = asList(255, 0, 0, 0, 255);
+    private ActivityController<Activity> controller;
     private Activity activity;
     private ViewGroup host;
 
     @Before public void setup() throws Exception {
-        activity = Robolectric.buildActivity(Activity.class).setup().get();
+        controller = Robolectric.buildActivity(Activity.class).setup();
+        activity = controller.get();
         host = activity.findViewById(android.R.id.content);
         host.layout(0, 0, 1920, 1080);
         ShadowBuild.setHardware("ranchu");
@@ -61,7 +64,7 @@ public class RoadLaneRenderTest {
 
     @After public void cleanup() {
         RoadLaneView.hide(this);
-        activity.finish();
+        controller.pause().stop().destroy();
     }
 
     private void fix(double lane) {
@@ -100,6 +103,90 @@ public class RoadLaneRenderTest {
         Method fn = RoadLaneView.class.getDeclaredMethod(method, long.class);
         fn.setAccessible(true);
         return fn.invoke(view, now);
+    }
+
+    @Test public void reuseAndExpiry() throws Exception {
+        ShadowBuild.setHardware("qcom");
+        RoadLaneView view = show(FRONT);
+        Object paths = read(view, "mainArrows");
+        long before = (long) read(view, "updated");
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(7));
+        RoadLaneView.show(this, host, BACK, FRONT, true);
+        assertEquals(View.INVISIBLE, view.getVisibility());
+        assertTrue((long) read(view, "updated") > before);
+        assertSame(view, show(FRONT));
+        assertSame(paths, read(view, "mainArrows"));
+        assertEquals(View.VISIBLE, view.getVisibility());
+        shadowOf(activity.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        assertTrue(RoadLaneView.hasGuidance(this));
+        shadowOf(activity.getMainLooper()).idleFor(Duration.ofSeconds(6));
+        assertFalse(RoadLaneView.hasGuidance(this));
+        RoadLaneView next = show(FRONT);
+        RoadLaneView changed = show(BACK);
+        assertNotSame(next, changed);
+        Object other = new Object();
+        RoadLaneView.show(other, host, BACK, BACK, false);
+        assertFalse(RoadLaneView.hasGuidance(this));
+        assertTrue(RoadLaneView.hasGuidance(other));
+        RoadLaneView.hide(other);
+        RoadLaneView firstHost = show(FRONT);
+        ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+        decor.layout(0, 0, 1920, 1080);
+        RoadLaneView.show(this, decor, BACK, FRONT, false);
+        RoadLaneView secondHost = (RoadLaneView) ((WeakReference<?>) read(null, "active")).get();
+        assertNotSame(firstHost, secondHost);
+        assertSame(decor, read(secondHost, "host"));
+    }
+
+    @Test public void guangzhouBusAndStaticGuidance() throws Exception {
+        ShadowBuild.setHardware("qcom");
+        List<Integer> back = asList(0,11,1,0,0,3,3);
+        List<Integer> front = asList(0,255,255,0,0,255,255);
+        RoadLaneView original = show(back, front);
+        RoadLaneView.show(this, host, back, front, asList(1,0,0,0,0,0,0), false);
+        RoadLaneView view = (RoadLaneView) ((WeakReference<?>) read(null, "active")).get();
+        assertNotSame(original, view);
+        LaneModel model = (LaneModel) read(view, "lanes");
+        assertEquals(3, model.recommended);
+        assertTrue(model.selected[0]);
+        assertEquals(LaneModel.STRAIGHT, model.directions[0]);
+        assertTrue(Double.isNaN((double) read(view, "lane")));
+        Bitmap card = Bitmap.createBitmap(600, 284, Bitmap.Config.ARGB_8888);
+        RoadLaneView.progress(this, 130, 42, false);
+        view.draw(new Canvas(card));
+        checkMark(card, 0, 7, 0, true);
+        int glyph = 0;
+        for (int y = 245; y < 272; y++) {
+            for (int x = 54; x < 100; x++) {
+                if (card.getPixel(x, y) == 0xffbce4fa) glyph++;
+            }
+        }
+        assertTrue("公交角标缺失", glyph > 20);
+        RoadLaneView.progress(this, 118, 42, false);
+        long now = SystemClock.uptimeMillis();
+        assertEquals(0, at(view, "frameDelay", now));
+        ShadowSystemClock.advanceBy(Duration.ofMillis(330));
+        Bitmap after = Bitmap.createBitmap(600, 284, Bitmap.Config.ARGB_8888);
+        view.draw(new Canvas(after));
+        assertTrue(card.sameAs(after));
+        save(card, "p1-lane-opt.png");
+        card.recycle();
+        after.recycle();
+    }
+
+    @Test public void specialBusHasNoDuplicateBadge() throws Exception {
+        ShadowBuild.setHardware("qcom");
+        List<Integer> back = asList(21,0,0,0,0,0);
+        List<Integer> front = asList(255,0,0,0,0,0);
+        Bitmap plain = Bitmap.createBitmap(600, 284, Bitmap.Config.ARGB_8888);
+        show(back, front).draw(new Canvas(plain));
+        RoadLaneView.show(this, host, back, front, asList(1,0,0,0,0,0), false);
+        RoadLaneView view = (RoadLaneView) ((WeakReference<?>) read(null, "active")).get();
+        Bitmap tagged = Bitmap.createBitmap(600, 284, Bitmap.Config.ARGB_8888);
+        view.draw(new Canvas(tagged));
+        assertTrue(plain.sameAs(tagged));
+        plain.recycle();
+        tagged.recycle();
     }
 
     @Test public void interpolationAndFrameBudget() throws Exception {
@@ -263,6 +350,8 @@ public class RoadLaneRenderTest {
         grid.drawColor(0xff050d19);
         String[] names = {"01-straight.png", "02-change-left.png", "03-change-right.png", "04-guidance-only.png"};
         for (int i = 0; i < names.length; i++) {
+            // 四张独立场景切换了定位和硬件环境。
+            RoadLaneView.hide(this);
             fix(3);
             if (i == 3) ShadowBuild.setHardware("qcom");
             RoadLaneView view = show(FRONT);

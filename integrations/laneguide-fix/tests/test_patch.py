@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import tempfile
+import zipfile
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -34,7 +36,7 @@ SAMPLE_MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.autonavi.laneguide">
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <permission android:name="com.autonavi.laneguide.carlie" android:protectionLevel="normal"/>
-    <application android:name="com.byd.hotfix.UISupportTinkerApplication">
+    <application android:extractNativeLibs="true" android:name="com.byd.hotfix.UISupportTinkerApplication">
         <activity android:name="com.byd.automap.activity.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -73,6 +75,7 @@ class ManifestPatchTest(unittest.TestCase):
 
         app = root.find('application')
         self.assertIsNotNone(app)
+        self.assertEqual('true', app.get(ANDROID_NS + 'extractNativeLibs'))
         act = app.find('activity')
         cats = {
             c.get(ANDROID_NS + 'name')
@@ -87,6 +90,54 @@ class ManifestPatchTest(unittest.TestCase):
         wrong = SAMPLE_MANIFEST.replace(PACKAGE, 'com.byd.automap')
         with self.assertRaises(RuntimeError):
             patch_manifest_xml(wrong)
+
+
+class RepackTest(unittest.TestCase):
+    def test_arm64_only_and_alignment(self):
+        from build import repack, sha256_bytes
+        from project import BT, run
+        from verify import verify_entries
+        libs = {f'lib/arm64-v8a/lib{i}.so': bytes([i]) * 4096 for i in range(33)}
+        assets = ['assets/blRes/LayerAsset/libcmb_FileMerge.so', 'resources.arsc',
+                  'lib/x86/libother.so', 'lib/arm64-v8a/nested/data.so']
+        with tempfile.TemporaryDirectory() as tmp:
+            src, packed, aligned = (Path(tmp) / n for n in ('src.zip', 'packed.zip', 'aligned.zip'))
+            with zipfile.ZipFile(src, 'w') as z:
+                for name, data in libs.items():
+                    z.writestr(name, data)
+                for name in assets:
+                    z.writestr(name, b'original')
+                z.writestr('AndroidManifest.xml', b'old')
+            self.assertEqual(37, repack(src, packed, {'AndroidManifest.xml': b'new'}, b'dex'))
+            run([BT / 'zipalign', '-f', '-p', '4', packed, aligned])
+            run([BT / 'zipalign', '-c', '-p', '4', aligned])
+            with zipfile.ZipFile(src) as original, zipfile.ZipFile(aligned) as output:
+                count, stats = verify_entries(original, output)
+                self.assertEqual(37, count)
+                self.assertEqual(33, stats['count'])
+                self.assertLess(stats['output_bytes'], stats['input_bytes'])
+                self.assertEqual({k: sha256_bytes(v) for k, v in libs.items()}, stats['sha256'])
+                for name in libs:
+                    self.assertEqual(zipfile.ZIP_DEFLATED, output.getinfo(name).compress_type)
+                for name in assets:
+                    self.assertEqual(zipfile.ZIP_STORED, output.getinfo(name).compress_type)
+                for bad in [*assets[:2], 'missing', 'stored', 'corrupt']:
+                    with self.subTest(bad=bad), zipfile.ZipFile(packed, 'w') as changed:
+                        for entry in output.infolist():
+                            name = entry.filename
+                            data, method = output.read(name), entry.compress_type
+                            if name == bad:
+                                method = zipfile.ZIP_DEFLATED
+                            if name == 'lib/arm64-v8a/lib0.so':
+                                if bad == 'missing':
+                                    continue
+                                if bad == 'stored':
+                                    method = zipfile.ZIP_STORED
+                                if bad == 'corrupt':
+                                    data = b'changed'
+                            changed.writestr(name, data, compress_type=method)
+                    with zipfile.ZipFile(packed) as altered, self.assertRaises(AssertionError):
+                        verify_entries(original, altered)
 
 
 class SmaliFixturesAndRealApkTest(unittest.TestCase):
@@ -734,7 +785,6 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
             self.assertGreater(out_dex.stat().st_size, 1024)
 
             # 反汇编重编后的 DEX，验证 canonical_smali 100% 等价
-            import zipfile
             zpath = tmp_dir / f'wrap-{dex_name}.zip'
             with zipfile.ZipFile(zpath, 'w') as zf:
                 zf.write(out_dex, dex_name)
@@ -751,12 +801,22 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
 
         self.assertEqual(list(EXPECTED_CHANGED_SMALI), sorted(changed))
 
-        # Check the reassembled callbacks, including the HD handoff and stale-view cleanup.
+        # 核查重编后的回调、高清车道切换和过期清理。
         import road_lane
         presenter = (roundtrip_root / road_lane.PRESENTER).read_text(encoding='utf-8')
         listener = (roundtrip_root / road_lane.LISTENER).read_text(encoding='utf-8')
         bridge = presenter.split('.method private showLaneInfo(', 1)[1].split('.end method', 1)[0]
         self.assertNotIn('SDSRUtils', bridge)
+        self.assertNotIn(road_lane.HIDE, bridge.split('->show(')[0])
+        self.assertIn('->backLaneType:Ljava/util/ArrayList;', bridge)
+        self.assertIn('->show(Ljava/lang/Object;Landroid/view/View;Ljava/util/List;Ljava/util/List;Ljava/util/List;Z)V', bridge)
+        self.assertIn('->progressLane(IZ)V', presenter)
+        self.assertIn('invoke-direct {v0, v6, v15}', presenter)
+        distance = presenter.split('.method private progressLane(IZ)V')[1].split('.end method')[0]
+        for item in ('->NaviInfoData:', '->isEmpty()Z', '->get(I)', '->segmentRemain:', '->dist:I',
+                     'if-ltz v0', '.catch Ljava/lang/RuntimeException;', 'move p1, v0',
+                     'invoke-static {p0, p1, v1, v2, p2}'):
+            self.assertIn(item, distance)
         for field in ('->laneOpen:', '->backLane:', '->frontLane:', 'LaneControl;->c:Z',
                       '->getPreviewMode()Z', '->isLongPreviewMode()Z', road_lane.VIEW + '->show('):
             self.assertIn(field, bridge)
@@ -848,15 +908,41 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
 
         speed = (decoded_root / 'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali').read_text(encoding='utf-8')
         self.assertIn('.field private lastCanDeviceMs:J', speed)
-        self.assertIn('.field private lastCanRealMs:J', speed)
+        self.assertIn('.field private volatile lastCanRealMs:J', speed)
         self.assertIn('.field private speedListenerBound:Z', speed)
         self.assertIn('.field private statListenerBound:Z', speed)
         self.assertIn('.field private powerListenerBound:Z', speed)
         self.assertIn('.method private static isFreshCanSpeed(DJJ)Z', speed)
-        self.assertIn('.method private readCanSpeed(Z)D', speed)
+        self.assertIn('.method private readCanSpeed()D', speed)
         self.assertIn('const-wide/16 p2, 0xbb8', speed)
         self.assertIn('PortableSpeed;->kmh()D', speed)
-        self.assertEqual(2, speed.count('invoke-direct {p0, v0}, Lcom/autosdk/bussiness/vehicle/BydAutoSpeed;->readCanSpeed(Z)D') - 1)
+        self.assertEqual(2, speed.count('->readCanSpeed()D'))
+        vehicle = roundtrip_root / 'smali_classes10/com/autosdk/bussiness/vehicle'
+        rebuilt = (vehicle / 'BydAutoSpeed.smali').read_text()
+        real = rebuilt.split('.method public realSpeed()D')[1].split('.end method')[0]
+        for forbidden in ('PortableSpeed', 'readCanSpeed', 'speedFromDevice', 'getCurrentSpeed', 'const-wide'):
+            self.assertNotIn(forbidden, real)
+        for required in ('->isReady()Z', '->speedFromReal:D', '->lastCanRealMs:J',
+                         '->isFreshCanSpeed(DJJ)Z', 'Double;->NaN:D'):
+            self.assertIn(required, real)
+        sample = rebuilt.split('.method private synthetic lambda$new$2(D)V')[1].split('.end method')[0]
+        self.assertEqual(2, sample.count('->lastCanRealMs:J'))
+        self.assertIn('const-wide/16 v0, 0x0', sample.split(':cond_1')[-1])
+        self.assertEqual(1, rebuilt.count('PortableSpeed;->kmh()D'))
+        for method in ('currentSpeed', 'getCachedSpeed'):
+            self.assertIn('->readCanSpeed()D', rebuilt.split(f'.method public {method}()D')[1].split('.end method')[0])
+        # 原厂 R 档在轮速校验之后取反。只屏蔽 NaN 和接口缺失的 -999，真实零速仍可写入。
+        platform = (vehicle / 'PlatformUtils.smali').read_text().split('.method public realSpeed()D')[1].split('.end method')[0]
+        self.assertLess(platform.index('->realSpeed()D'), platform.index('->isGearboxR()Z'))
+        self.assertIn('mul-double/2addr v0, v2', platform)
+        loc = (vehicle.parent / 'location/LocationController.smali').read_text()
+        pulse = loc.split('.method public setSpeed(DIJ)V')[1].split('.end method')[0]
+        self.assertEqual(['.locals 3', 'const-wide/16 v0, -0x3e7', 'long-to-double v0, v0',
+                          'cmpl-double v0, p1, v0', 'if-gtz v0, :cond_0', 'return-void', ':cond_0'],
+                         [line.strip() for line in pulse.splitlines() if line.strip()][:7])
+        self.assertIn('double-to-float p1, p1', pulse)
+        self.assertIn('iput p1, v1, Lcom/autonavi/gbl/pos/model/LocPulse;->value:F', pulse)
+        self.assertNotIn('if-ltz', pulse)
 
         sensor = (decoded_root / 'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali').read_text(encoding='utf-8')
         self.assertIn('.method public setTempToGaoDe()Z\n    .locals 1\n\n    const/4 v0, 0x0\n\n    return v0\n.end method', sensor)

@@ -363,6 +363,33 @@ class DiagnoseScenariosTest(unittest.TestCase):
         })
         self.assertIn('签名短ID(仅dumpsys摘要):abcd1234', text)
 
+    def test_positioning_and_pulse_signals_are_redacted(self) -> None:
+        result = diagnose.parse_logcat_lines([
+            'I/PosServiceManager(10): hasAngleRow:true locType:1 funcs:0x40f79ba laneAlgType:2',
+            'D/k82: {"locType":2,"funcs":484868,"laneAlgType":2,"mountAngleSource":"sensor"}',
+            'D/k82: 安装角数据：pitch:6.9876, roll:1.4567, yaw:3.2198',
+            'D/PosServiceManager: drBackAngleYawSp=2.5432',
+            'D/PosServiceManager: installAngleSource=secretKey funcs:13800138000 locType:1234567',
+            'D/BydAutoSpeed(10): speed=88.888 vid=secretKey',
+            'D/VelocityPulse(10): speed=77.777',
+            'D/VelocityPulse(10): tickTime=111111111',
+            'D/BaseSensorController: lat=23.123456',
+            'D/Other: locType:3 funcs:100 laneAlgType:4',
+        ])
+        pos = result['positioning']
+        self.assertEqual(5, pos['pos_service_manager_hits'])
+        self.assertEqual({'true': 1}, pos['has_angle_row_hits'])
+        self.assertEqual([1, 2], pos['loc_types'])
+        self.assertEqual([2], pos['lane_alg_types'])
+        self.assertEqual([484868, 0x40f79ba], pos['funcs'])
+        self.assertEqual({'preferences_or_default': 2, 'sensor': 1}, pos['mount_angle_source_hits'])
+        self.assertEqual(1, result['vehicle']['byd_speed_log_hits'])
+        self.assertEqual(2, result['vehicle']['velocity_pulse_log_hits'])
+        self.assertEqual(1, result['vehicle']['base_sensor_controller_log_hits'])
+        for secret in ('6.9876', '1.4567', '3.2198', '2.5432', 'secretKey', '88.888', '77.777',
+                       '111111111', '23.123456', '13800138000', '1234567'):
+            self.assertNotIn(secret, json.dumps(result))
+
     def test_collect_live_report_uses_only_readonly_adb_and_no_logcat_clear(self) -> None:
         recorded_cmds: list[list[str]] = []
         slept: list[int] = []
@@ -390,6 +417,8 @@ class DiagnoseScenariosTest(unittest.TestCase):
                 self.assertIn('-T 1734343200.000', joined)
                 self.assertIn('*:S', joined)
                 self.assertIn('LaneAosManager:V', joined)
+                for tag in ('PosServiceManager', 'k82', 'BydAutoSpeed', 'VelocityPulse', 'BaseSensorController'):
+                    self.assertIn(tag + ':V', cmd)
                 return SimpleNamespace(
                     returncode=0,
                     stdout=(
