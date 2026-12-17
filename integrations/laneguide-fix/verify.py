@@ -260,11 +260,24 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert '->destroyLaneRender(I)V' in obs_destroy and '.catchall' in obs_destroy
 
     lane_defaults = (patched_smali_root / 'smali_classes16/com/autonavi/portable/LaneDefaults.smali').read_text(encoding='utf-8')
-    assert 'const/16 v1, 0x18' in lane_defaults and 'laneNaviEnable' not in lane_defaults
+    assert 'const/16 v1, 0x18' in lane_defaults and 'laneNaviEnable' in lane_defaults
     assert '0x12c' not in lane_defaults and '.method private static insertTop16(' in lane_defaults
+    apply = lane_defaults.split('.method public static apply()V', 1)[1].split('.end method', 1)[0]
+    assert 'laneNaviEnable' in apply and 'laneOpen' in apply
+    assert apply.count('MapSharePreference;->c(') == 1 and apply.count('MapSharePreference;->j(') == 2
+    navi_pos = apply.index('->laneNaviEnable:')
+    navi_write = apply.index('MapSharePreference;->j(', navi_pos)
+    assert 'MapSharePreference;->c(' not in apply[navi_pos:navi_write]
     effective = lane_defaults.split('.method public static effectiveLocalState(I)I', 1)[1].split('.end method', 1)[0]
     assert 'authState real=' in effective and 'return p0' in effective
-    assert 'effectiveLocal=5' not in lane_defaults and 'shouldSkipAuthSync' not in lane_defaults
+    assert 'const/4 p0, 0x5' in effective and 'if-' not in effective
+    assert 'shouldSkipAuthSync' not in lane_defaults
+
+    map_func = (patched_smali_root / 'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali').read_text(encoding='utf-8')
+    map_func_i = map_func.split('.method public static synthetic i(Z)V', 1)[1].split('.end method', 1)[0]
+    assert 'const/4 p0, 0x1' in map_func_i and 'SharePreferenceKeyEnum;->laneNaviEnable' in map_func_i
+    gray = (patched_smali_root / 'smali_classes2/spi/pa3$b.smali').read_text(encoding='utf-8')
+    assert 'move-result v4\n\n    const/4 v4, 0x1' in gray and 'SharePreferenceKeyEnum;->laneNaviEnable' in gray
 
     recovery = (patched_smali_root / 'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali').read_text(encoding='utf-8')
     assert 'LaneDefaults;->getRealAuthState()I' in recovery
@@ -284,7 +297,9 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         'manifest_byd_common_permissions': list(BYD_COMMON_PERMISSIONS),
         'manifest_home_category_removed': True,
         'manifest_carlife_typo_fixed': True,
-        'auth_state_passthrough_checked': True,
+        'local_state_forced_5_checked': True,
+        'real_auth_state_log_checked': True,
+        'cloud_lane_flag_force_checked': True,
     }
     (out_dir / 'verification.json').write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + '\n',

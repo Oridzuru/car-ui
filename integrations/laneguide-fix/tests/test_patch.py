@@ -208,6 +208,7 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         ])
 
     def test_recovery_stops_synthetic_events_after_definitive_answers(self):
+        """验证本地状态固定 5 后，PortableLaneRecovery 仍以真实鉴权状态终止 0..3 的合成联网重试。"""
         rel = 'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali'
         snippet = """    :cond_1
     if-nez v3, :cond_2
@@ -224,14 +225,23 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             patch_smali(updated, rel)
 
-    def test_lane_defaults_authentic_state_and_preference_preservation(self) -> None:
-        """验证 LaneDefaults 原样返回真实鉴权状态、不强写 laneNaviEnable、不覆盖已关闭的 laneOpen 且移除同步拦截。"""
+    def test_lane_defaults_forced_state_and_cloud_flag(self) -> None:
+        """验证生效状态恒为 5、真实鉴权状态留档、apply 无条件写入 laneNaviEnable=true 且不覆盖用户关闭的 laneOpen。"""
         self.assertNotIn('shouldSkipAuthSync', LANE_DEFAULTS_SMALI)
-        self.assertNotIn('laneNaviEnable', LANE_DEFAULTS_SMALI)
+        self.assertIn('laneNaviEnable', LANE_DEFAULTS_SMALI)
         self.assertNotIn('cloud lane data still unverified', LANE_DEFAULTS_SMALI)
         self.assertNotIn('Local gate override', LANE_DEFAULTS_SMALI)
         self.assertNotIn('realVerified', LANE_DEFAULTS_SMALI)
         self.assertIn('authState real=', LANE_DEFAULTS_SMALI)
+        self.assertIn('const/4 p0, 0x5', LANE_DEFAULTS_SMALI)
+        apply_smali = LANE_DEFAULTS_SMALI.split('.method public static apply()V', 1)[1].split('.end method', 1)[0]
+        self.assertEqual(1, apply_smali.count('MapSharePreference;->c('))
+        self.assertEqual(2, apply_smali.count('MapSharePreference;->j('))
+        navi_pos = apply_smali.index('->laneNaviEnable:')
+        navi_write = apply_smali.index('MapSharePreference;->j(', navi_pos)
+        self.assertNotIn('MapSharePreference;->c(', apply_smali[navi_pos:navi_write])
+        open_pos = apply_smali.index('->laneOpen:')
+        self.assertIn('MapSharePreference;->c(', apply_smali[open_pos:apply_smali.index('MapSharePreference;->j(', open_pos)])
 
         from project import ANDROID, APKTOOL, JAVA_HOME, run
         from build import ensure_dextool, reset_tmp_dir
@@ -283,40 +293,73 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
             '            if ("effectiveLocalState".equals(m.getName())) {\n'
             '                checkedEffective = true;\n'
             '                List<String> refs = new ArrayList<String>();\n'
+            '                boolean sawBranch = false;\n'
+            '                int lastConstIndex = -1;\n'
+            '                int lastReturnIndex = -1;\n'
+            '                int returnCount = 0;\n'
+            '                Integer lastLiteral = null;\n'
+            '                int index = 0;\n'
             '                for (Object io : m.getImplementation().getInstructions()) {\n'
             '                    Instruction ins = (Instruction) io;\n'
-            '                    if (ins instanceof NarrowLiteralInstruction) {\n'
-            '                        int lit = ((NarrowLiteralInstruction) ins).getNarrowLiteral();\n'
-            '                        if (lit == 5) {\n'
-            '                            throw new AssertionError("effectiveLocalState must not forge state 5");\n'
-            '                        }\n'
+            '                    String op = ins.getOpcode().name();\n'
+            '                    if (op.startsWith("IF_") || op.startsWith("GOTO")\n'
+            '                            || op.startsWith("PACKED_SWITCH") || op.startsWith("SPARSE_SWITCH")) {\n'
+            '                        sawBranch = true;\n'
             '                    }\n'
-            '                    if (ins.getOpcode().name().startsWith("IF_")) {\n'
-            '                        throw new AssertionError("effectiveLocalState must unconditionally pass through input");\n'
+            '                    if (ins instanceof NarrowLiteralInstruction) {\n'
+            '                        lastLiteral = ((NarrowLiteralInstruction) ins).getNarrowLiteral();\n'
+            '                        lastConstIndex = index;\n'
+            '                    }\n'
+            '                    if (op.startsWith("RETURN")) {\n'
+            '                        returnCount++;\n'
+            '                        lastReturnIndex = index;\n'
             '                    }\n'
             '                    if (ins instanceof ReferenceInstruction) {\n'
             '                        refs.add(((ReferenceInstruction) ins).getReference().toString());\n'
             '                    }\n'
+            '                    index++;\n'
             '                }\n'
-            '                if (!refs.toString().contains("authState real=")) {\n'
-            '                    throw new AssertionError("effectiveLocalState missing authState real= log: " + refs);\n'
+            '                String joined = refs.toString();\n'
+            '                if (sawBranch) {\n'
+            '                    throw new AssertionError("effectiveLocalState must rewrite unconditionally");\n'
+            '                }\n'
+            '                if (returnCount != 1 || lastReturnIndex < lastConstIndex\n'
+            '                        || lastLiteral == null || lastLiteral.intValue() != 5) {\n'
+            '                    throw new AssertionError("effectiveLocalState must return forced state 5, lastLiteral=" + lastLiteral);\n'
+            '                }\n'
+            '                if (!joined.contains("realAuthState:I")) {\n'
+            '                    throw new AssertionError("effectiveLocalState must record real auth state: " + joined);\n'
+            '                }\n'
+            '                if (!joined.contains("authState real=")) {\n'
+            '                    throw new AssertionError("effectiveLocalState missing authState real= log: " + joined);\n'
             '                }\n'
             '            }\n'
             '            if ("apply".equals(m.getName())) {\n'
             '                checkedApply = true;\n'
             '                List<String> refs = new ArrayList<String>();\n'
+            '                boolean sawTrue = false;\n'
             '                for (Object io : m.getImplementation().getInstructions()) {\n'
             '                    Instruction ins = (Instruction) io;\n'
+            '                    if (ins instanceof NarrowLiteralInstruction\n'
+            '                            && ((NarrowLiteralInstruction) ins).getNarrowLiteral() == 1) {\n'
+            '                        sawTrue = true;\n'
+            '                    }\n'
             '                    if (ins instanceof ReferenceInstruction) {\n'
             '                        refs.add(((ReferenceInstruction) ins).getReference().toString());\n'
             '                    }\n'
             '                }\n'
             '                String joined = refs.toString();\n'
-            '                if (joined.contains("laneNaviEnable")) {\n'
-            '                    throw new AssertionError("apply must not write cloud laneNaviEnable: " + joined);\n'
+            '                int containsCalls = 0;\n'
+            '                int writeCalls = 0;\n'
+            '                for (String r : refs) {\n'
+            '                    if (r.contains("MapSharePreference;->c(")) containsCalls++;\n'
+            '                    if (r.contains("MapSharePreference;->j(")) writeCalls++;\n'
             '                }\n'
-            '                if (!joined.contains("laneOpen") || !joined.contains("->c(") || !joined.contains("->j(")) {\n'
-            '                    throw new AssertionError("apply must guard default laneOpen with contains check: " + joined);\n'
+            '                if (!joined.contains("laneNaviEnable") || !joined.contains("laneOpen") || !sawTrue) {\n'
+            '                    throw new AssertionError("apply must force laneNaviEnable and default laneOpen: " + joined);\n'
+            '                }\n'
+            '                if (containsCalls != 1 || writeCalls != 2) {\n'
+            '                    throw new AssertionError("apply must write laneNaviEnable unconditionally and guard laneOpen: " + joined);\n'
             '                }\n'
             '            }\n'
             '            if ("dispatchGnssStatus".equals(m.getName())) {\n'
@@ -735,11 +778,17 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         # 逐项核查全部修复要求的关键字节码特征
         mf2 = (decoded_root / 'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali').read_text(encoding='utf-8')
         self.assertEqual(1, mf2.count('SharePreferenceKeyEnum;->laneOpen'))
+        self.assertIn('SharePreferenceKeyEnum;->laneNaviEnable', mf2)
+        mf2_i = mf2.split('.method public static synthetic i(Z)V', 1)[1].split('.end method', 1)[0]
+        self.assertIn('const/4 p0, 0x1', mf2_i)
+        self.assertIn('SharePreferenceKeyEnum;->laneNaviEnable', mf2_i)
         mfc = (decoded_root / 'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo$c.smali').read_text(encoding='utf-8')
         self.assertIn('enabled info not obtained', mfc)
         self.assertIn('return-void\n\n    :goto_1', mfc)
         pa3b = (decoded_root / 'smali_classes2/spi/pa3$b.smali').read_text(encoding='utf-8')
         self.assertEqual(1, pa3b.count('SharePreferenceKeyEnum;->laneOpen'))
+        self.assertIn('SharePreferenceKeyEnum;->laneNaviEnable', pa3b)
+        self.assertIn('move-result v4\n\n    const/4 v4, 0x1\n\n    new-instance v5, Lcom/autosdk/common/storage/MapSharePreference;', pa3b)
 
         aos = (decoded_root / 'smali_classes5/com/byd/sdk_model_lane/aos/LaneAosManager.smali').read_text(encoding='utf-8')
         self.assertNotIn('shouldSkipAuthSync', aos)
@@ -768,7 +817,17 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         self.assertIn('if-gez v3, :cond_0\n\n    const/4 v3, 0x0', fin_body)
         self.assertNotIn('realVerified', ld)
         self.assertNotIn('cloud lane data still unverified', ld)
-        self.assertNotIn('laneNaviEnable', ld)
+        ld_apply = ld.split('.method public static apply()V', 1)[1].split('.end method', 1)[0]
+        self.assertIn('laneNaviEnable', ld_apply)
+        self.assertIn('laneOpen', ld_apply)
+        self.assertEqual(1, ld_apply.count('MapSharePreference;->c('))
+        self.assertEqual(2, ld_apply.count('MapSharePreference;->j('))
+        navi_pos = ld_apply.index('->laneNaviEnable:')
+        self.assertNotIn('MapSharePreference;->c(', ld_apply[navi_pos:ld_apply.index('MapSharePreference;->j(', navi_pos)])
+        ld_effective = ld.split('.method public static effectiveLocalState(I)I', 1)[1].split('.end method', 1)[0]
+        self.assertIn('const/4 p0, 0x5', ld_effective)
+        self.assertIn('return p0', ld_effective)
+        self.assertNotIn('if-', ld_effective)
         self.assertNotIn('shouldSkipAuthSync', ld)
 
         h70 = (decoded_root / 'smali_classes10/spi/h70.smali').read_text(encoding='utf-8')

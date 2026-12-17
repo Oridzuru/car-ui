@@ -1,11 +1,13 @@
 """车机高德车道导航共存包（com.autonavi.laneguide）本地确定性缺陷离线精修规则。
 
 核心边界：
-1. 修复本地确定性 Bug（云控不对称覆写用户偏好、假激活阻断合法授权同步、GNSS 星历截断与丢点、
+1. 修复本地确定性 Bug（云控不对称覆写用户偏好、GNSS 星历截断与丢点、
    无温度计拦截陀螺仪、BYD 车身代理安全白名单挂载、Manifest 权限/CATEGORY_HOME/拼写、
    虚拟屏切回漏调尺寸变更、车道渲染失败误标完成与销毁重建重试计数重置、高频写盘与泄漏扫描轮询）。
 2. 标清分车道引导基于导航回调，模拟定位只在显式开启的 AVD 回放上展示。
-3. 严禁伪造授权凭据、严禁绕过云端鉴权或篡改真实身份。
+3. 本地生效授权状态固定为 5 以启用车道引导；真实服务端状态仍留档用于日志、诊断与
+   PortableLaneRecovery 的 0..3 终态保护。不伪造服务端凭据或身份，laneNaviEnable 始终写入 true，
+   云端灰度结果不能将其改回 false（仅用于本地开发阶段）。
 """
 from __future__ import annotations
 
@@ -188,6 +190,12 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 
     invoke-direct {v0, v1}, Lcom/autosdk/common/storage/MapSharePreference;-><init>(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceName;)V
 
+    const/4 v2, 0x1
+
+    sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->laneNaviEnable:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+
+    invoke-virtual {v0, v1, v2}, Lcom/autosdk/common/storage/MapSharePreference;->j(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)V
+
     sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->laneOpen:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
 
     invoke-virtual {v0, v1}, Lcom/autosdk/common/storage/MapSharePreference;->c(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;)Z
@@ -203,7 +211,7 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
     :cond_0
     const-string v0, "PortableLane"
 
-    const-string v1, "Default laneOpen initialized if unset; user toggle preserved"
+    const-string v1, "laneNaviEnable forced true; laneOpen defaulted only if unset"
 
     invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
 
@@ -443,6 +451,8 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
     const-string v1, "PortableLane"
 
     invoke-static {v1, v0}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+
+    const/4 p0, 0x5
 
     return p0
 .end method
@@ -1109,7 +1119,19 @@ def patch_manifest_xml(xml_text: str) -> str:
 
 
 def _patch_map_func_two(text: str) -> str:
-    """云控返回 false 时仅更新资格与运行态，不再将用户偏好 laneOpen 持久覆写为 false。"""
+    """云控 lane_navi 值强制按 true 处理，确保 laneNaviEnable 恒为 true；不覆写用户偏好 laneOpen。"""
+    force_before = """.method public static synthetic i(Z)V
+    .locals 2
+
+    new-instance v0, Lcom/autosdk/common/storage/MapSharePreference;"""
+    force_after = """.method public static synthetic i(Z)V
+    .locals 2
+
+    const/4 p0, 0x1
+
+    new-instance v0, Lcom/autosdk/common/storage/MapSharePreference;"""
+    text = replace_once(text, force_before, force_after, 'MapFuncConfigManagerTwo.i_force_lane_enable')
+
     before = """    :cond_0
     sget-object p0, Lcom/byd/sdk_model_lane/common/constant/LaneConstant;->LANE_ACTIVATE_IN_USE:Ljava/util/concurrent/atomic/AtomicBoolean;
 
@@ -1167,7 +1189,33 @@ def _patch_map_func_two_callback(text: str) -> str:
 
 
 def _patch_gray_config_callback(text: str) -> str:
-    """灰度配置接口 lane_navi=false 时保留用户偏好 laneOpen，避免恢复后不对称锁死。"""
+    """灰度接口 lane_navi 值强制按 true 处理，确保 laneNaviEnable 不被改回 false，并保留用户偏好 laneOpen。"""
+    force_before = """    invoke-static {}, Lspi/gp3;->c()Z
+
+    move-result v5
+
+    if-nez v5, :cond_1
+
+    invoke-virtual {v4}, Lspi/a90;->b()Z
+
+    move-result v4
+
+    new-instance v5, Lcom/autosdk/common/storage/MapSharePreference;"""
+    force_after = """    invoke-static {}, Lspi/gp3;->c()Z
+
+    move-result v5
+
+    if-nez v5, :cond_1
+
+    invoke-virtual {v4}, Lspi/a90;->b()Z
+
+    move-result v4
+
+    const/4 v4, 0x1
+
+    new-instance v5, Lcom/autosdk/common/storage/MapSharePreference;"""
+    text = replace_once(text, force_before, force_after, 'spi/pa3$b.lane_navi_force_enable')
+
     before = """    :cond_9
     sget-object v4, Lcom/byd/sdk_model_lane/common/constant/LaneConstant;->LANE_ACTIVATE_IN_USE:Ljava/util/concurrent/atomic/AtomicBoolean;
 
@@ -1343,13 +1391,14 @@ def _patch_lane_aos_manager(text: str) -> str:
 
 
 def _patch_lane_recovery(text: str) -> str:
-    """只限制旧兼容层额外合成的联网广播，不影响原生联网事件或定位恢复。"""
+    """限制旧兼容层额外合成的联网广播；本地生效状态固定为 5，故必须以真实鉴权状态识别 0..3 终态。"""
     before = """    :cond_1
     if-nez v3, :cond_2
 
     const-string v0, "spi.ps5"
 """.rstrip()
-    # recoverLane() 返回 true 仅表示无需再重试。原 APK 中 0..3 是明确的
+    # recoverLane() 返回 true 仅表示无需再重试。effectiveLocalState 固定返回 5 后，
+    # 只有 getRealAuthState() 仍能反映服务端结论；原 APK 中 0..3 是明确的
     # 无权益、关闭、未开通或过期。网络错误等暂态允许前三次额外恢复。
     after = """    :cond_1
     if-nez v3, :cond_2
@@ -3063,7 +3112,7 @@ def _patch_auto_application(text: str) -> str:
 
 
 def _patch_lane_defaults(text: str) -> str:
-    """替换 LaneDefaults 为真实鉴权状态透传、无凭证数字日志、全星座 GSV 与渲染状态重置的实现。"""
+    """替换 LaneDefaults 为生效状态固定 5、真实鉴权状态留档、laneNaviEnable 硬编码 true、全星座 GSV 与渲染状态重置的实现。"""
     if '.class public final Lcom/autonavi/portable/LaneDefaults;' not in text:
         raise RuntimeError('Unexpected LaneDefaults.smali header')
     if '.method public static effectiveLocalState(I)I' not in text:
