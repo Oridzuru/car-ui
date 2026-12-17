@@ -13,8 +13,8 @@ def canonical(element):
  children=[canonical(c) for c in element]
  if element.tag=='attr' and all(c.tag in ('enum','flag') for c in element):children.sort()
  return (element.tag,tuple(sorted((k,value(v)) for k,v in element.attrib.items())),(element.text or '').strip(),tuple(children))
-# Startup notice and About drop the official-account and reward images. The resource IDs stay.
-expected_changes={'res/layout/dialog_usage_notice.xml','res/layout/dialog_settings.xml','res/drawable-nodpi/offical_account.jpg','res/drawable-nodpi/ic_reward_qrcode.png'}
+# Startup notice and About drop the official-account and reward images; widget_byd_song switches to Destroyer 05. The resource IDs stay.
+expected_changes={'res/layout/dialog_usage_notice.xml','res/layout/dialog_settings.xml','res/drawable-nodpi/offical_account.jpg','res/drawable-nodpi/ic_reward_qrcode.png','res/drawable-nodpi/widget_byd_song.png'}
 report={'checked':0,'byte_identical':0,'pixel_identical':0,'xml_semantic_identical':0,'intentional_changes':[],'unexpected_changes':[]}
 for p in sorted((before/'res').rglob('*')):
  if not p.is_file():continue

@@ -288,9 +288,10 @@ final class MediaCard extends LinearLayout {
    artist.setVisibility(fullHeader?VISIBLE:GONE);
 
    int innerWidth=width-getPaddingLeft()-getPaddingRight();
-   boolean showAux=!controlsOnly&&auxEligible&&height>=ui.dp(150)&&innerWidth>=ui.dp(300);
+   boolean showAux=!controlsOnly&&auxEligible&&height>=ui.dp(150)&&innerWidth>=ui.dp(236);
    modeButton.setVisibility(showAux?VISIBLE:GONE);
    favButton.setVisibility(showAux?VISIBLE:GONE);
+   play.getLayoutParams().width=ui.dp(showAux&&innerWidth<ui.dp(280)?60:72);
 
    int buttonHeight=ui.dp(compact?40:height<ui.dp(150)?44:48);
    for(int i=0;i<controls.getChildCount();i++)controls.getChildAt(i).getLayoutParams().height=buttonHeight;

@@ -21,7 +21,7 @@ public final class ModernDesktop {
  private static final long HIBERNATE_DELAY_MS=30000L;
  private static final long DIVIDER_HOLD_MS=160L;
  private static final long NAV_DEBOUNCE_MS=1500L;
- private static final float[] RATIO_SNAPS={0.50f,0.60f,0.72f,0.80f};
+ private static final float[] RATIO_SNAPS={0.50f,0.60f,0.72f,0.78f,0.82f};
  private static final Map<Activity,ModernDesktop> instances=new WeakHashMap<>();
  private static ExternalLaunch backgroundLaunch;
  /** 静态缓存字重，避免切页/主题刷新时反复 Typeface.create。 */
@@ -236,6 +236,7 @@ public final class ModernDesktop {
    @Override public void onMapSelected(String pkg){
     if(pkg.equals(secondPackage)){Toast.makeText(activity,"同一应用无法同时占用两个显示区，请先更换第二应用",Toast.LENGTH_LONG).show();return;}
     mapPackage=pkg;prefs.edit().putString("map_package",pkg).apply();
+    MapBridge.syncSelected(activity,pkg);
     if(mapHost!=null)mapHost.select(pkg);
     updateActive();syncMapTheme(false);
    }
@@ -615,7 +616,7 @@ public final class ModernDesktop {
   };
   glyph.setTag("glass-control");
   glyph.setClickable(false);glyph.setFocusable(false);glyph.setContentDescription(null);glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);glyph.setDuplicateParentStateEnabled(true);glyph.setTag(DesktopTheme.TAG_HEADER,"header");
-  touch.addView(glyph,new FrameLayout.LayoutParams(dp(36),dp(36),Gravity.CENTER));
+  touch.addView(glyph,new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER));
   return touch;
  }
 
@@ -751,9 +752,9 @@ public final class ModernDesktop {
   LinearLayout.LayoutParams datePos=new LinearLayout.LayoutParams(0,-2,1);datePos.leftMargin=dp(6);
   identity.addView(dateLabel,datePos);
   railHeader.addView(identity,new LinearLayout.LayoutParams(0,-1,1));
-  railHeader.addView(headerButton("随机壁纸","wallpaper",()->wallpaper.randomize(this::suppressVideoNow),null),new LinearLayout.LayoutParams(dp(38),dp(44)));
-  railHeader.addView(headerButton("设置","layout",dialogs::showSettings,null),new LinearLayout.LayoutParams(dp(38),dp(44)));
-  railHeader.addView(headerButton("最小化智UI","minimize",this::minimizeDesktop,this::exitDesktop),new LinearLayout.LayoutParams(dp(38),dp(44)));
+  railHeader.addView(headerButton("随机壁纸","wallpaper",()->wallpaper.randomize(this::suppressVideoNow),null),new LinearLayout.LayoutParams(dp(34),dp(44)));
+  railHeader.addView(headerButton("设置","layout",dialogs::showSettings,null),new LinearLayout.LayoutParams(dp(34),dp(44)));
+  railHeader.addView(headerButton("最小化智UI","minimize",this::minimizeDesktop,this::exitDesktop),new LinearLayout.LayoutParams(dp(34),dp(44)));
   sidePanel.addView(railHeader,new LinearLayout.LayoutParams(-1,dp(46)));
 
   // 2.2 核心主功能卡：顶部 [音乐 | 应用分屏] 分段切换胶囊 + [应用选项]
@@ -776,8 +777,8 @@ public final class ModernDesktop {
   segment.addView(splitTab,new LinearLayout.LayoutParams(0,dp(30),1));
   sideHeader.addView(segment,new LinearLayout.LayoutParams(0,dp(34),1));
   TextView optBtn=button("应用选项",dialogs::showSecondOptions);
-  optBtn.setTextSize(11);optBtn.setMinHeight(0);optBtn.setPadding(dp(6),0,dp(6),0);
-  LinearLayout.LayoutParams optPos=new LinearLayout.LayoutParams(dp(64),dp(34));optPos.leftMargin=dp(6);
+  optBtn.setTextSize(11);optBtn.setMinHeight(0);optBtn.setPadding(dp(4),0,dp(4),0);
+  LinearLayout.LayoutParams optPos=new LinearLayout.LayoutParams(dp(60),dp(34));optPos.leftMargin=dp(6);
   sideHeader.addView(optBtn,optPos);
   playback.addView(sideHeader,new LinearLayout.LayoutParams(-1,dp(42)));
 
@@ -803,7 +804,7 @@ public final class ModernDesktop {
   dividerHandle=new View(activity);
   divider.addView(dividerHandle,new FrameLayout.LayoutParams(dp(4),dp(52),Gravity.CENTER));
 
-  ratioBadge=text("72 : 28",14,true);
+  ratioBadge=text("78 : 22",14,true);
   ratioBadge.setGravity(Gravity.CENTER);
   ratioBadge.setPadding(dp(16),dp(8),dp(16),dp(8));
   ratioBadge.setElevation(dp(8));
@@ -992,6 +993,7 @@ public final class ModernDesktop {
   if(next.equals(mapPackage))return;
   if(next.equals(secondPackage)){secondPackage="";split=false;prefs.edit().remove("second_package").putBoolean("split",false).apply();}
   mapPackage=next;prefs.edit().putString("map_package",next).apply();
+  MapBridge.syncSelected(activity,next);
   if(mapHost!=null){mapHost.select(next);layout();syncMapTheme(false);}
  }
 

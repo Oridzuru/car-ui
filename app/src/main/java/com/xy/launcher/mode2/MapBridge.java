@@ -60,6 +60,12 @@ public final class MapBridge {
   try{context.getPackageManager().getPackageInfo(pkg,0);}catch(Exception ignored){return false;}
   return launchIntent(context,pkg)!=null;
  }
+ /** 当用户在第二桌面显式切换导航或已选导航卸载回退时，同步第 1 页导航快捷卡片偏好。 */
+ static void syncSelected(Context context,String pkg){
+  if(pkg==null||pkg.isEmpty())return;
+  context.getSharedPreferences("launcher_prefs",0).edit().putString("map_app_package",pkg).apply();
+  seedLegacyCard(context,pkg);
+ }
  static String selectedModern(Context context){
   SharedPreferences prefs=context.getSharedPreferences("mode2_prefs",0);String saved=prefs.getString("map_package",null);
   if(saved!=null&&!saved.isEmpty())return saved;
@@ -68,8 +74,10 @@ public final class MapBridge {
  private static boolean bridged(String pkg){return Policy.CLONE.equals(pkg)||Policy.LANE_GUIDE.equals(pkg);}
  /** 三轨导航与互联宿主（高德共存、百度车机、手机互联投屏）统一交接主屏所有权，避免与虚拟屏抢占任务。 */
  private static boolean managedTrack(String pkg){return bridged(pkg)||Policy.BAIDU_AUTO.equals(pkg)||Policy.BAIDU_MAP_AUTO.equals(pkg)||Policy.isProjection(pkg);}
+ /** 第 1 页地图快捷入口优先直连当前已选且已安装的导航软件，兼容任意选定导航应用。 */
  public static boolean openClone(Context context){
-  String pkg=selected(context);if(!managedTrack(pkg))return false;
+  String pkg=selected(context);
+  if(!managedTrack(pkg)&&!installed(context,pkg))return false;
   open(context,pkg);return true;
  }
  static boolean startMain(Context context,Intent intent){
@@ -97,10 +105,14 @@ public final class MapBridge {
   return navigateClone(context,home?"home":"company");
  }
  public static boolean navigateClone(Context context,String destination){
-  String pkg=selected(context);if(!managedTrack(pkg))return false;
+  String pkg=selected(context);
+  boolean supported=managedTrack(pkg)||installed(context,pkg);
+  if(!supported)return false;
   // 互联投屏宿主无通用收藏地点协议，点击回家/去公司时直接切入主屏投屏界面。
   if(Policy.isProjection(pkg))return open(context,pkg);
-  String protocol=Policy.savedProtocol(pkg,destination),uri=Policy.destination(pkg,destination);if(protocol==null&&uri==null)return false;
+  String protocol=Policy.savedProtocol(pkg,destination),uri=Policy.destination(pkg,destination);
+  // 所选第三方导航无内置回家/公司协议时，直接打开该导航主界面。
+  if(protocol==null&&uri==null)return installed(context,pkg)&&open(context,pkg);
   String resolvedUri=uri!=null&&uri.startsWith("baidumap://")&&!uri.contains("&t=")&&!uri.contains("?t=")?uri+(uri.contains("?")?"&t=":"?t=")+System.currentTimeMillis():uri;
   // 车道导航包的 EmptyJumpActivity 冷启动会强制回主屏，直接调真实 MainActivity 协议入口并显式锁包隔离原厂地图。
   Intent route=protocol!=null?new Intent(Intent.ACTION_VIEW).setClassName(pkg,LANE_MAIN_ACTIVITY).setPackage(pkg).putExtra("protocol_type",protocol):new Intent(Intent.ACTION_VIEW,Uri.parse(resolvedUri)).setPackage(pkg);

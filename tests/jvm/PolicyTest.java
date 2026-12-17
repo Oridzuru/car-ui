@@ -30,7 +30,7 @@ public class PolicyTest {
   gate.stop(false,false);check(!gate.resume(1500),"screen sleep does not randomize");
   gate.stop(true,false);check(gate.resume(2000)&&!gate.resume(2100),"real return once");
   gate.stop(true,false);check(!gate.resume(2200),"duplicate return debounced");
-  check(Policy.ratio(Float.NaN)==Policy.DEFAULT_RATIO&&Policy.DEFAULT_RATIO==0.72f&&Policy.ratio(0.2f)==0.5f&&Policy.ratio(0.9f)==0.8f,"persisted ratio bounds");
+  check(Policy.ratio(Float.NaN)==Policy.DEFAULT_RATIO&&Policy.DEFAULT_RATIO==0.78f&&Policy.ratio(0.2f)==0.5f&&Policy.ratio(0.9f)==0.82f,"persisted ratio bounds");
   check(!Policy.tyreAbnormal(0)&&!Policy.tyreAbnormal(-1)&&!Policy.tyreAbnormal(210)&&!Policy.tyreAbnormal(245)&&!Policy.tyreAbnormal(280),"normal or empty tyre pressure");
   check(Policy.tyreAbnormal(209)&&Policy.tyreAbnormal(180)&&Policy.tyreAbnormal(281)&&Policy.tyreAbnormal(310),"abnormal tyre warning bounds");
   check(Policy.displayDensity(240,.85f)==204&&Policy.displayDensity(240,1f)==240&&Policy.displayDensity(160,.85f)==136&&Policy.displayDensity(320,.85f)==204,"embedded density scales dp without changing pixel viewport");

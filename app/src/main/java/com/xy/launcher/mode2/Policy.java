@@ -2,7 +2,7 @@ package com.xy.launcher.mode2;
 import java.util.*;
 /** Android-independent rules shared by the injected desktop and APK compatibility hooks. */
 public final class Policy {
- public static final float DEFAULT_RATIO=0.72f;
+ public static final float DEFAULT_RATIO=0.78f;
  /** 胎压异常阈值（kPa）：低于 210 或高于 280 触发高亮预警。 */
  public static boolean tyreAbnormal(int kpa){return kpa>0&&(kpa<210||kpa>280);}
  public static final String CLONE="com.autonavi.amapautoclone";
@@ -51,7 +51,7 @@ public final class Policy {
   if(!LANE_GUIDE.equals(pkg))return null;
   return "home".equals(place)?"protocol_type_go_home":"company".equals(place)?"protocol_type_go_company":null;
  }
- public static float ratio(float value){return Float.isNaN(value)||Float.isInfinite(value)?DEFAULT_RATIO:Math.max(0.5f,Math.min(0.8f,value));}
+ public static float ratio(float value){return Float.isNaN(value)||Float.isInfinite(value)?DEFAULT_RATIO:Math.max(0.5f,Math.min(0.82f,value));}
  /** 仅接受内置缩放选项（100% / 85%）；异常或旧偏好值安全回退为 85%，新安装默认读取 100%。 */
  public static float mapScale(float value){return value==1f?1f:0.85f;}
  public static int displayDensity(int deviceDensity,float uiScale){return Math.round(Math.max(120,Math.min(240,deviceDensity))*mapScale(uiScale));}

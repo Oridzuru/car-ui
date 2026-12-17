@@ -336,9 +336,9 @@ final class DesktopDialogs {
  }
 
  void showRatio(){
-  String[] items=new String[]{"72 : 28（默认比例）","70 : 30","60 : 40","50 : 50","80 : 20"};
+  String[] items=new String[]{"78 : 22（默认比例）","72 : 28","60 : 40","50 : 50","82 : 18（超宽地图）"};
   AlertDialog.Builder b=themedBuilder().setAdapter(summaryAdapter(items),(dialog,index)->{
-   host.onRatioSelected(new float[]{Policy.DEFAULT_RATIO,0.7f,0.6f,0.5f,0.8f}[index]);
+   host.onRatioSelected(new float[]{Policy.DEFAULT_RATIO,0.72f,0.6f,0.5f,0.82f}[index]);
   });
   showThemed(b,"地图与应用比例");
  }

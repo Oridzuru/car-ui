@@ -229,16 +229,23 @@ public class DesktopTest {
   ModernDesktop.attach(activity);ModernDesktop.resumed(activity);
   button("应用选项").performClick();AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();ListView choices=dialog.getListView();assertEquals("重试第二应用",choices.getAdapter().getItem(0));assertEquals("全屏打开第二应用",choices.getAdapter().getItem(1));
  }
- @Test public void mapChoiceInModernDoesNotRewriteClassicMap(){
+ @Test public void mapChoiceInModernSyncsClassicCardAndShortcuts() throws Exception {
   activity.getSharedPreferences("launcher_prefs",0).edit().putString("map_app_package","com.byd.automap").commit();
   PackageInfo pkg=new PackageInfo();pkg.packageName="example.map";pkg.applicationInfo=new ApplicationInfo();pkg.applicationInfo.packageName=pkg.packageName;pkg.applicationInfo.nonLocalizedLabel="Example Map";
   Shadows.shadowOf(activity.getPackageManager()).installPackage(pkg);
   ResolveInfo resolved=new ResolveInfo();resolved.activityInfo=new ActivityInfo();resolved.activityInfo.packageName=pkg.packageName;resolved.activityInfo.name="example.map.Main";resolved.activityInfo.applicationInfo=pkg.applicationInfo;
   Shadows.shadowOf(activity.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),resolved);
+  Shadows.shadowOf(activity.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg.packageName),resolved);
   ModernDesktop.attach(activity);ModernDesktop.resumed(activity);chooseModern();button("选地图").performClick();
   AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();dialog.getListView().performItemClick(null,0,0);
   assertEquals("example.map",activity.getSharedPreferences("mode2_prefs",0).getString("map_package",""));
-  assertEquals("com.byd.automap",activity.getSharedPreferences("launcher_prefs",0).getString("map_app_package",""));
+  assertEquals("example.map",activity.getSharedPreferences("launcher_prefs",0).getString("map_app_package",""));
+  assertTrue(MapBridge.openClone(activity));drainExternalOpen();
+  org.robolectric.shadows.ShadowActivity.IntentForResult opened=Shadows.shadowOf(activity).getNextStartedActivityForResult();
+  assertNotNull(opened);assertEquals("example.map",opened.intent.getPackage());
+  assertTrue(MapBridge.navigateClone(activity,"home"));drainExternalOpen();
+  org.robolectric.shadows.ShadowActivity.IntentForResult home=Shadows.shadowOf(activity).getNextStartedActivityForResult();
+  assertNotNull(home);assertEquals("example.map",home.intent.getPackage());
  }
  @Test public void successfulTouchRecoveryRemovesObsoleteFailureOverlay() throws Exception {
   AppHost host=new AppHost(activity);SessionState started=(SessionState)field(host,"state");started.select("example.map");assertTrue(started.finish(started.begin(),true));
@@ -907,7 +914,7 @@ public class DesktopTest {
   AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
   assertNotNull(dialog);
   ListView list=dialog.getListView();
-  assertEquals("地图与应用比例 · 72:28",list.getAdapter().getItem(0).toString());
+  assertEquals("地图与应用比例 · 78:22",list.getAdapter().getItem(0).toString());
   assertEquals("左右交换布局 · 左图右卡",list.getAdapter().getItem(1).toString());
   assertEquals("重试地图画面",list.getAdapter().getItem(3).toString());
  }
