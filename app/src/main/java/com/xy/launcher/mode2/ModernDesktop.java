@@ -1022,10 +1022,10 @@ public final class ModernDesktop {
   if(!visible||destroyed)return;
   int policy=prefs.getInt("wallpaper_policy",2);
   if(policy==0){wallpaperInitialized=true;return;}
-  if(!prefs.getBoolean("official_wp_seeded_v2",false)){
+  if(!prefs.getBoolean("official_wp_seeded_v3",false)){
    wallpaper.selectPreferredOfficial(matched->{
     wallpaperInitialized=true;
-    if(matched)prefs.edit().putBoolean("official_wp_seeded_v2",true).apply();
+    if(matched)prefs.edit().putBoolean("official_wp_seeded_v3",true).apply();
     suppressVideoNow();
    });
   }else{

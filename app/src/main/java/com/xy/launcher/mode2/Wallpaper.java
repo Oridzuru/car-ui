@@ -242,9 +242,9 @@ final class Wallpaper {
   }catch(Exception ignored){}
  }
 
- /** 判断壁纸条目是否为内置 MyGO / Ave Mujica 精选壁纸。 */
+ /** 判断壁纸条目是否为内置 MyGO / Ave Mujica 官方精选壁纸（mode2-*）。 */
  static boolean isPreferredOfficial(String entry){
-  return entry!=null&&(entry.contains("anon-")||entry.contains("tomori-")||entry.contains("soyo-")||entry.contains("taki-")||entry.contains("raana-"));
+  return entry!=null&&(entry.startsWith("mode2-")||entry.startsWith("wallpaper/mode2-"));
  }
 
  /** 将 APK 内置精选静态壁纸去重合并入原版列表，避免外置目录非空时彻底屏蔽内置新壁纸；动态视频模式保持原样。 */
@@ -280,7 +280,7 @@ final class Wallpaper {
 
  interface SelectCallback{void onDone(boolean matchedOfficial);}
 
- /** 首次冷启动优先切入内置的 MyGO / Ave Mujica 官方精选壁纸（mode2-05+）。 */
+ /** 首次冷启动优先切入内置的 MyGO / Ave Mujica 官方精选壁纸（mode2-*）。 */
  void selectPreferredOfficial(SelectCallback complete){
   handler.removeCallbacksAndMessages(null);
   attempt(0,true,complete);

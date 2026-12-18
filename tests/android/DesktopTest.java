@@ -1011,7 +1011,9 @@ public class DesktopTest {
   lifecycle=(ActivityController)Robolectric.buildActivity(OriginalHostActivity.class).setup();
   activity=lifecycle.get();
   activity.getSharedPreferences("mode2_prefs",0).edit().clear().putString("desktop_mode","modern").commit();
-  java.util.List<String> list=new java.util.ArrayList<>(java.util.Arrays.asList("file:/sdcard/launcher/wallpapers/01-MyGO-City-Night.png","wallpaper/mode2-05-anon-kuromi.jpg","wallpaper/mode2-06-anon-dreamfes.jpg"));
+  java.util.List<String> list=new java.util.ArrayList<>(java.util.Arrays.asList("file:/sdcard/launcher/wallpapers/01-MyGO-City-Night.png","wallpaper/mode2-01-mygo-twilight.jpg","wallpaper/mode2-05-anon-movie-penguin.jpg","wallpaper/mode2-07-avemujica-arknights-gothic.jpg"));
+  assertFalse("外置壁纸不应误判为内置官方精选",Wallpaper.isPreferredOfficial(list.get(0)));
+  assertTrue("Ave Mujica 内置壁纸应命中官方精选",Wallpaper.isPreferredOfficial(list.get(3)));
   FrameLayout original=new FrameLayout(activity);activity.setContentView(original);
   FakeSelectPager wp=new FakeSelectPager(activity,list);wp.setId(101);
   original.addView(wp,new FrameLayout.LayoutParams(-1,-1));
@@ -1021,7 +1023,7 @@ public class DesktopTest {
   Shadows.shadowOf(Looper.getMainLooper()).idleFor(300,java.util.concurrent.TimeUnit.MILLISECONDS);
   String chosen=list.get(Math.floorMod(wp.currentItem,list.size()));
   assertTrue("第二桌面冷启动恢复后必须优先切到内置精选新壁纸，实际="+chosen,Wallpaper.isPreferredOfficial(chosen));
-  assertTrue("成功命中内置精选壁纸后应持久化 seeded_v2 标记",activity.getSharedPreferences("mode2_prefs",0).getBoolean("official_wp_seeded_v2",false));
+  assertTrue("成功命中内置精选壁纸后应持久化 seeded_v3 标记",activity.getSharedPreferences("mode2_prefs",0).getBoolean("official_wp_seeded_v3",false));
  }
 
  @Test public void fiveLineLyricsTrackFullContextAndLowFrequencyPoll() throws Exception {
