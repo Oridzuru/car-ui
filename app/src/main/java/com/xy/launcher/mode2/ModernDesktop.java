@@ -100,7 +100,14 @@ public final class ModernDesktop {
   }catch(Throwable e){Log.e("ZhuiMode2","resume",e);}
  }
 
- public static void configured(Activity activity){ModernDesktop ui=instances.get(activity);if(ui!=null)ui.refreshTheme(false);}
+ public static void configured(Activity activity){
+  ModernDesktop ui=instances.get(activity);
+  if(ui!=null){
+   ui.refreshTheme(false);
+   if(ui.mapHost!=null)ui.mapHost.refreshDisplayMetrics();
+   if(ui.secondHost!=null)ui.secondHost.refreshDisplayMetrics();
+  }
+ }
  public static void stopped(Activity activity){ModernDesktop ui=instances.get(activity);if(ui!=null)ui.stop();}
  public static void destroyed(Activity activity){ModernDesktop ui=instances.remove(activity);if(ui!=null)ui.close();}
 

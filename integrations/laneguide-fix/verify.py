@@ -308,6 +308,36 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert 'LaneDefaults;->getRealAuthState()I' in recovery
     assert '->attempt:I' in recovery and 'if-le v8, v9,' in recovery
 
+    gd1 = (patched_smali_root / 'smali_classes9/spi/gd1.smali').read_text(encoding='utf-8')
+    assert '.field public M3:I' in gd1 and '.field public N3:Ljava/lang/Runnable;' in gd1
+    assert 'Landroid/content/res/Configuration;->densityDpi:I' in gd1
+    assert 'Lspi/l70;->n()Lspi/l70;' in gd1 and 'Lspi/n70;->n()Lspi/n70;' in gd1 and 'Lspi/m70;->n()Lspi/m70;' in gd1
+    assert gd1.count('TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V') == 5
+    assert 'Landroidx/fragment/app/Fragment;->isAdded()Z' in gd1
+    gd1_f = gd1.split('.method public F(Landroid/content/res/Configuration;)V', 1)[1].split('.end method', 1)[0]
+    assert '.locals 13' in gd1_f
+    assert 'iget v12, p1, Landroid/content/res/Configuration;->densityDpi:I' in gd1_f
+    # 严禁在公共汇聚尾部再引用已被多分支覆写的 p1（防止 Android 10 ART VerifyError）
+    gd1_f_tail = gd1_f.rsplit('iput v4, p0, Lspi/gd1;->I3:I', 1)[1]
+    assert 'iput v12, p0, Lspi/gd1;->M3:I' in gd1_f_tail and 'p1' not in gd1_f_tail
+
+    dpi_util = (patched_smali_root / 'smali_classes10/com/autosdk/common/utils/DPIUtil.smali').read_text(encoding='utf-8')
+    dpi_y = dpi_util.split('.method public static declared-synchronized y(', 1)[1].split('.end method', 1)[0]
+    assert 'instance-of v4, v0, Landroid/app/Activity;' in dpi_y
+    assert 'Landroid/util/DisplayMetrics;->widthPixels:I' in dpi_y
+    assert 'Landroid/util/DisplayMetrics;->heightPixels:I' in dpi_y
+    assert dpi_y.count('Landroid/content/res/Resources;->updateConfiguration(') == 2
+
+    speed_layout = (patched_smali_root / 'smali_classes17/com/autonavi/portable/PortableSpeedLayout.smali').read_text(encoding='utf-8')
+    assert 'PortableSpeedLayout$1' not in speed_layout
+    assert '.method static access$000(Landroid/widget/TextView;F)V' in speed_layout
+    assert '.method private static syncCircularChrome(Landroid/view/View;)V' in speed_layout
+    assert '.method private static syncChromeTree(' in speed_layout
+    assert '.method private static syncRingDrawable(' in speed_layout
+    assert 'GradientDrawable;->setInnerRadius(I)V' in speed_layout
+    assert 'GradientDrawable;->setThickness(I)V' in speed_layout
+    assert 'GradientDrawable;->setCornerRadius(F)V' in speed_layout
+
     result = {
         'apk_sha256': record['apk_sha256'],
         'input_sha256': INPUT_SHA256,

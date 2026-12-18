@@ -1436,4 +1436,163 @@ public class DesktopTest {
   assertNull("第二应用宿主不启用车道导航专用自动缩放",field(field(desktop(),"secondHost"),"laneScaleMode"));
  }
 
+ /** 验证 QQ 音乐 MEDIA_ID(AudioSessionId) 跳变不误清同曲歌词，异曲复用同 AudioSessionId 也不串词。 */
+ @Test public void qqAudioSessionIdChangesKeepLyricsAndSharedIdDoesNotLeakAcrossSongs() throws Exception {
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  String lrcA="[00:00.00]第一句\n[00:02.00]第二句";
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"329")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"晴天")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"周杰伦")
+   .putString("android.media.metadata.LYRIC",lrcA)
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,269000L).build());
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder().setState(2,2500,0f,SystemClock.elapsedRealtime()).build());
+  MediaCard card=musicCard();
+  assertEquals("第二句",((TextView)field(card,"lyric")).getText().toString());
+
+  // 同曲播放中 AudioSessionId 从 329 -> 0 -> 337（伴随重发相同歌词或无歌词封面刷新）不得清词或触发 ownedLyric 误杀。
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"0")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"晴天")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"周杰伦")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,269000L).build());
+  mediaCall(card,"render");
+  assertEquals("AudioSessionId=0 且缺失 LYRIC 时必须保留同曲歌词","第二句",((TextView)field(card,"lyric")).getText().toString());
+
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"337")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"晴天")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"周杰伦")
+   .putString("android.media.metadata.LYRIC",lrcA)
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,269000L).build());
+  mediaCall(card,"render");
+  assertEquals("AudioSessionId 变更为 337 时必须继续显示本首歌词","第二句",((TextView)field(card,"lyric")).getText().toString());
+
+  // 切到另一首歌但仍共用同一个 AudioSessionId=337：必须立即清旧词且拒绝旧歌词残留，绝不串词。
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"337")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"夜曲")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"周杰伦")
+   .putString("android.media.metadata.LYRIC",lrcA)
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,226000L).build());
+  mediaCall(card,"render");
+  assertEquals("异曲复用同一 AudioSessionId 必须清空并拒收上一首歌词","暂无同步歌词",((TextView)field(card,"lyric")).getText().toString());
+ }
+
+ /** 验证同曲后续无效广播与缺词 Metadata 不覆写有效歌词、早到广播可被认领、播放态跨 60s 不断流且 Seek 乐观更新。 */
+ @Test public void qqLyricsSurviveInvalidBroadcastEarlyArrivalLongPlaybackAndSeek() throws Exception {
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"101")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"旧歌")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,200000L).build());
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder()
+   .setState(3,0,1f,SystemClock.elapsedRealtime())
+   .setActions(android.media.session.PlaybackState.ACTION_SEEK_TO|android.media.session.PlaybackState.ACTION_PAUSE).build());
+  MediaCard card=musicCard();
+  BroadcastReceiver rx=(BroadcastReceiver)field(card,"progressReceiver");
+
+  // 1) 新歌 update_lyric 早于 MediaMetadata 到达 -> 暂存，待 Metadata 切到新歌立即认领显示。
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_lyric\",\"data\":{\"code\":0,\"key_title\":\"花海\",\"key_album\":\"魔杰座\",\"curr_time\":1000,\"total_time\":264000,\"lyric\":\"[00:00.00]静止了\\n[01:30.00]不要你离开\\n[02:00.00]回忆过去\"}}}"));
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"101")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"花海")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"魔杰座")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,264000L).build());
+  mediaCall(card,"render");
+  assertEquals("早到歌词广播在 Metadata 到达后必须立刻认领","静止了",((TextView)field(card,"lyric")).getText().toString());
+
+  // 2) 收到同曲无时间戳纯文本 update_lyric 不得覆写已有有效时间轴。
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_lyric\",\"data\":{\"code\":0,\"key_title\":\"花海\",\"key_album\":\"魔杰座\",\"curr_time\":2000,\"total_time\":264000,\"lyric\":\"纯文本无时间戳提示\"}}}"));
+  mediaCall(card,"render");
+  assertEquals("无时间戳广播不得破坏已有有效广播歌词","静止了",((TextView)field(card,"lyric")).getText().toString());
+
+  // 3) 播放态（state=2）收到初始进度后连续播放 95 秒（远超 60 秒）不掉回等待播放进度，歌词准确滚动到 01:30 行。
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_state\",\"data\":{\"key_title\":\"花海\",\"key_album\":\"魔杰座\",\"curr_time\":0,\"total_time\":264000,\"state\":2}}}"));
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(95500));
+  assertEquals("播放态满 60 秒后仍应持续滚动歌词","不要你离开",((TextView)field(card,"lyric")).getText().toString());
+  assertEquals("01:35 / 04:24",((TextView)field(card,"progressTime")).getText().toString());
+
+  // 4) 点击进度条 50% Seek -> 乐观定位到 132000ms（02:12 -> 回忆过去），不闪回旧位置。
+  View progressArea=(View)field(card,"progressArea");
+  progressArea.layout(0,0,200,40);
+  MotionEvent down=MotionEvent.obtain(1,1,MotionEvent.ACTION_DOWN,100,20,0);
+  MotionEvent up=MotionEvent.obtain(1,2,MotionEvent.ACTION_UP,100,20,0);
+  progressArea.dispatchTouchEvent(down);progressArea.dispatchTouchEvent(up);
+  down.recycle();up.recycle();
+  assertEquals("QQ Seek 后应乐观切换至目标歌词行","回忆过去",((TextView)field(card,"lyric")).getText().toString());
+
+  // 5) 已激活广播态下切新歌触发 1500ms 兜底握手，期间收到 update_play_mode 及无效 total_time=0 的 update_state 均不得误取消进度兜底。
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"101")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"稻香")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"周杰伦")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,223000L).build());
+  mediaCall(card,"render");
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_play_mode\",\"data\":{\"play_mode\":103}}}"));
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_state\",\"data\":{\"key_title\":\"稻香\",\"key_artist\":[{\"singer\":\"周杰伦\"}],\"curr_time\":0,\"total_time\":0,\"state\":2}}}"));
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1600));
+  int fallbackCount=0;
+  for(Intent bi:Shadows.shadowOf(activity).getBroadcastIntents())if(bi.getIntExtra("action",-1)==100)fallbackCount++;
+  assertEquals("update_play_mode 与无效 total_time=0 的 update_state 均不得误取消切歌进度兜底握手",1,fallbackCount);
+
+  // 6) 同名不同歌手广播必须拒收（防串词）；同名同歌手不同版本（专辑/时长冲突）必须触发换曲清旧词。
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_lyric\",\"data\":{\"code\":0,\"key_title\":\"稻香\",\"key_artist\":[{\"singer\":\"周杰伦\"}],\"curr_time\":1000,\"total_time\":223000,\"lyric\":\"[00:00.00]原唱稻香\\n[01:00.00]副歌稻香\"}}}"));
+  assertEquals("原唱稻香",((TextView)field(card,"lyric")).getText().toString());
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_lyric\",\"data\":{\"code\":0,\"key_title\":\"稻香\",\"key_artist\":[{\"singer\":\"翻唱歌手B\"}],\"curr_time\":1000,\"total_time\":223000,\"lyric\":\"[00:00.00]错歌手串词\"}}}"));
+  assertEquals("同名不同歌手广播绝不能串词","原唱稻香",((TextView)field(card,"lyric")).getText().toString());
+
+  // 7) QQ 应用内拖动进度条（同为 STATE_PLAYING 且时间戳晚于广播）必须同步进度与歌词。
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder()
+   .setState(3,65000L,1f,SystemClock.elapsedRealtime())
+   .setActions(android.media.session.PlaybackState.ACTION_SEEK_TO|android.media.session.PlaybackState.ACTION_PAUSE).build());
+  mediaCall(card,"render");
+  assertEquals("QQ 应用内 Seek 后应同步切至 01:00 歌词行","副歌稻香",((TextView)field(card,"lyric")).getText().toString());
+
+  // 8) 同名同歌手不同版本（曲长从 223s 变为 310s）必须视为换曲清空旧词。
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID,"101")
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"稻香")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"周杰伦")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM,"演唱会Live")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,310000L).build());
+  mediaCall(card,"render");
+  assertEquals("同名同歌手不同版本必须触发换曲清空旧歌词","暂无同步歌词",((TextView)field(card,"lyric")).getText().toString());
+
+  // 9) <1.2s 短切后台 stop() -> start() 必须重置握手去重并重新发起 action=100 握手。
+  Shadows.shadowOf(activity).clearBroadcastIntents();
+  card.stop();
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200));
+  card.start();
+  int resumeHandshakes=0;
+  for(Intent bi:Shadows.shadowOf(activity).getBroadcastIntents())if(bi.getIntExtra("action",-1)==100)resumeHandshakes++;
+  assertEquals("短切后台恢复必须重置去重窗口并重发握手",1,resumeHandshakes);
+ }
+
+ /** 验证冷启首播早于 MediaSession/Metadata 到达的 update_lyric 不被首次绑定误清并能立刻认领。 */
+ @Test public void qqColdStartEarlyLyricSurvivesInitialBind() throws Exception {
+  MediaCard card=musicCard();
+  BroadcastReceiver rx=(BroadcastReceiver)field(card,"progressReceiver");
+  rx.onReceive(activity,new Intent("com.tencent.qqmusiccar.action.PLAY_COMMAND_SEND_FOR_THIRD")
+   .putExtra("com.tencent.qqmusiccar.EXTRA_COMMAND_DATA","{\"module\":\"play\",\"command\":{\"method\":\"update_lyric\",\"data\":{\"code\":0,\"key_title\":\"青花瓷\",\"key_artist\":[{\"singer\":\"周杰伦\"}],\"curr_time\":500,\"total_time\":239000,\"lyric\":\"[00:00.00]素胚勾勒出青花\"}}}"));
+  android.media.session.MediaController c=musicSession("com.tencent.qqmusiccar",3);
+  Shadows.shadowOf(c).setMetadata(new android.media.MediaMetadata.Builder()
+   .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,"青花瓷")
+   .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST,"周杰伦")
+   .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION,239000L).build());
+  Shadows.shadowOf(c).setPlaybackState(new android.media.session.PlaybackState.Builder()
+   .setState(3,500L,1f,SystemClock.elapsedRealtime()).build());
+  mediaCall(card,"discover");
+  assertEquals("冷启早到歌词在首次绑定 QQ 会话后必须立刻认领","素胚勾勒出青花",((TextView)field(card,"lyric")).getText().toString());
+ }
+
 }

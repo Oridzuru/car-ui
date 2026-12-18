@@ -62,6 +62,7 @@ EXPECTED_CHANGED_SMALI = (
     'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali',
+    'smali_classes10/com/autosdk/common/utils/DPIUtil.smali',
     road_lane.PRESENTER,
     road_lane.NAVIGATION,
     road_lane.LISTENER,
@@ -69,6 +70,7 @@ EXPECTED_CHANGED_SMALI = (
     'smali_classes15/com/byd/automap/application/AutoApplication.smali',
     'smali_classes16/com/autonavi/portable/LaneDefaults.smali',
     'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali',
+    'smali_classes17/com/autonavi/portable/PortableSpeedLayout.smali',
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo$c.smali',
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali',
     'smali_classes2/spi/pa3$b.smali',
@@ -1048,6 +1050,1033 @@ LANE_DEFAULTS_SMALI = """.class public final Lcom/autonavi/portable/LaneDefaults
 .end method
 """
 
+
+# 经 javac + d8 编译并通过 SmaliBuilder/SmaliDecoder 不动点验证的 PortableSpeedLayout 实现
+PORTABLE_SPEED_LAYOUT_SMALI = """.class public final Lcom/autonavi/portable/PortableSpeedLayout;
+.super Ljava/lang/Object;
+.source "PortableSpeedLayout.java"
+
+
+# direct methods
+.method private constructor <init>()V
+    .locals 0
+
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+
+    return-void
+.end method
+
+.method static access$000(Landroid/widget/TextView;F)V
+    .locals 0
+
+    invoke-static {p0, p1}, Lcom/autonavi/portable/PortableSpeedLayout;->prepare(Landroid/widget/TextView;F)V
+
+    return-void
+.end method
+
+.method public static layout(Landroid/view/View;Landroid/widget/TextView;Landroid/widget/TextView;)V
+    .locals 1
+
+    const/4 v0, 0x0
+
+    invoke-static {p0, p1, p2, v0, v0}, Lcom/autonavi/portable/PortableSpeedLayout;->layoutAt(Landroid/view/View;Landroid/widget/TextView;Landroid/widget/TextView;II)V
+
+    return-void
+.end method
+
+.method private static layoutAt(Landroid/view/View;Landroid/widget/TextView;Landroid/widget/TextView;II)V
+    .locals 12
+
+    if-eqz p0, :cond_9
+
+    if-eqz p1, :cond_9
+
+    if-nez p2, :cond_0
+
+    goto/16 :goto_3
+
+    :cond_0
+    invoke-virtual {p0}, Landroid/view/View;->getWidth()I
+
+    move-result v0
+
+    invoke-virtual {p0}, Landroid/view/View;->getPaddingLeft()I
+
+    move-result v1
+
+    sub-int/2addr v0, v1
+
+    invoke-virtual {p0}, Landroid/view/View;->getPaddingRight()I
+
+    move-result v1
+
+    sub-int/2addr v0, v1
+
+    invoke-virtual {p0}, Landroid/view/View;->getHeight()I
+
+    move-result v1
+
+    invoke-virtual {p0}, Landroid/view/View;->getPaddingTop()I
+
+    move-result v2
+
+    sub-int/2addr v1, v2
+
+    invoke-virtual {p0}, Landroid/view/View;->getPaddingBottom()I
+
+    move-result v2
+
+    sub-int/2addr v1, v2
+
+    if-lez v0, :cond_8
+
+    if-gtz v1, :cond_1
+
+    goto/16 :goto_2
+
+    :cond_1
+    int-to-float v2, v0
+
+    const v3, 0x3f4ccccd    # 0.8f
+
+    mul-float/2addr v3, v2
+
+    invoke-static {v3}, Ljava/lang/Math;->round(F)I
+
+    move-result v3
+
+    const/4 v4, 0x1
+
+    invoke-static {v4, v3}, Ljava/lang/Math;->max(II)I
+
+    move-result v3
+
+    int-to-float v5, v1
+
+    const v6, 0x3eb851ec    # 0.36f
+
+    mul-float v7, v5, v6
+
+    mul-float/2addr v6, v2
+
+    invoke-static {v7, v6}, Ljava/lang/Math;->min(FF)F
+
+    move-result v6
+
+    const/high16 v7, 0x3f800000    # 1.0f
+
+    invoke-static {v7, v6}, Ljava/lang/Math;->max(FF)F
+
+    move-result v6
+
+    const v8, 0x3e23d70a    # 0.16f
+
+    mul-float v9, v5, v8
+
+    mul-float/2addr v2, v8
+
+    invoke-static {v9, v2}, Ljava/lang/Math;->min(FF)F
+
+    move-result v2
+
+    invoke-static {v7, v2}, Ljava/lang/Math;->max(FF)F
+
+    move-result v2
+
+    invoke-virtual {p1}, Landroid/widget/TextView;->getTextSize()F
+
+    move-result v8
+
+    invoke-virtual {p1}, Landroid/widget/TextView;->getPaint()Landroid/text/TextPaint;
+
+    move-result-object v9
+
+    const-string v10, "888"
+
+    invoke-virtual {v9, v10}, Landroid/text/TextPaint;->measureText(Ljava/lang/String;)F
+
+    move-result v9
+
+    const/4 v10, 0x0
+
+    cmpl-float v11, v9, v10
+
+    if-lez v11, :cond_2
+
+    cmpl-float v11, v8, v10
+
+    if-lez v11, :cond_2
+
+    int-to-float v11, v3
+
+    mul-float/2addr v11, v8
+
+    div-float/2addr v11, v9
+
+    invoke-static {v6, v11}, Ljava/lang/Math;->min(FF)F
+
+    move-result v6
+
+    invoke-static {v7, v6}, Ljava/lang/Math;->max(FF)F
+
+    move-result v6
+
+    :cond_2
+    invoke-virtual {p2}, Landroid/widget/TextView;->getText()Ljava/lang/CharSequence;
+
+    move-result-object v8
+
+    if-nez v8, :cond_3
+
+    const-string v8, ""
+
+    goto :goto_0
+
+    :cond_3
+    invoke-interface {v8}, Ljava/lang/CharSequence;->toString()Ljava/lang/String;
+
+    move-result-object v8
+
+    :goto_0
+    invoke-virtual {p2}, Landroid/widget/TextView;->getTextSize()F
+
+    move-result v9
+
+    invoke-virtual {v8}, Ljava/lang/String;->isEmpty()Z
+
+    move-result v11
+
+    if-eqz v11, :cond_4
+
+    move v8, v10
+
+    goto :goto_1
+
+    :cond_4
+    invoke-virtual {p2}, Landroid/widget/TextView;->getPaint()Landroid/text/TextPaint;
+
+    move-result-object v11
+
+    invoke-virtual {v11, v8}, Landroid/text/TextPaint;->measureText(Ljava/lang/String;)F
+
+    move-result v8
+
+    :goto_1
+    cmpl-float v11, v8, v10
+
+    if-lez v11, :cond_5
+
+    cmpl-float v10, v9, v10
+
+    if-lez v10, :cond_5
+
+    int-to-float v10, v3
+
+    mul-float/2addr v10, v9
+
+    div-float/2addr v10, v8
+
+    invoke-static {v2, v10}, Ljava/lang/Math;->min(FF)F
+
+    move-result v2
+
+    invoke-static {v7, v2}, Ljava/lang/Math;->max(FF)F
+
+    move-result v2
+
+    :cond_5
+    invoke-static {p1, v6}, Lcom/autonavi/portable/PortableSpeedLayout;->needsPrepare(Landroid/widget/TextView;F)Z
+
+    move-result v7
+
+    if-eqz v7, :cond_6
+
+    invoke-static {p1, v6}, Lcom/autonavi/portable/PortableSpeedLayout;->prepare(Landroid/widget/TextView;F)V
+
+    :cond_6
+    invoke-static {p2, v2}, Lcom/autonavi/portable/PortableSpeedLayout;->needsPrepare(Landroid/widget/TextView;F)Z
+
+    move-result v6
+
+    if-eqz v6, :cond_7
+
+    invoke-static {p2, v2}, Lcom/autonavi/portable/PortableSpeedLayout;->prepare(Landroid/widget/TextView;F)V
+
+    :cond_7
+    invoke-static {p1}, Lcom/autonavi/portable/PortableSpeedLayout;->textHeight(Landroid/widget/TextView;)I
+
+    move-result v2
+
+    invoke-static {p2}, Lcom/autonavi/portable/PortableSpeedLayout;->textHeight(Landroid/widget/TextView;)I
+
+    move-result v6
+
+    const v7, 0x3d0f5c29    # 0.035f
+
+    mul-float/2addr v5, v7
+
+    invoke-static {v5}, Ljava/lang/Math;->round(F)I
+
+    move-result v5
+
+    invoke-static {v4, v5}, Ljava/lang/Math;->max(II)I
+
+    move-result v4
+
+    invoke-virtual {p0}, Landroid/view/View;->getPaddingTop()I
+
+    move-result v5
+
+    add-int v5, p4, v5
+
+    sub-int/2addr v1, v2
+
+    sub-int/2addr v1, v4
+
+    sub-int/2addr v1, v6
+
+    div-int/lit8 v1, v1, 0x2
+
+    add-int/2addr v5, v1
+
+    invoke-virtual {p0}, Landroid/view/View;->getPaddingLeft()I
+
+    move-result p0
+
+    add-int/2addr p0, p3
+
+    sub-int/2addr v0, v3
+
+    div-int/lit8 v0, v0, 0x2
+
+    add-int/2addr p0, v0
+
+    invoke-static {p1, p0, v5, v3, v2}, Lcom/autonavi/portable/PortableSpeedLayout;->place(Landroid/widget/TextView;IIII)V
+
+    add-int/2addr v5, v2
+
+    add-int/2addr v5, v4
+
+    invoke-static {p2, p0, v5, v3, v6}, Lcom/autonavi/portable/PortableSpeedLayout;->place(Landroid/widget/TextView;IIII)V
+
+    return-void
+
+    :cond_8
+    :goto_2
+    return-void
+
+    :cond_9
+    :goto_3
+    return-void
+.end method
+
+.method public static layoutInBackground(Landroid/view/View;Landroid/widget/TextView;Landroid/widget/TextView;)V
+    .locals 2
+
+    if-eqz p0, :cond_0
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableSpeedLayout;->syncCircularChrome(Landroid/view/View;)V
+
+    invoke-virtual {p0}, Landroid/view/View;->getLeft()I
+
+    move-result v0
+
+    invoke-virtual {p0}, Landroid/view/View;->getTop()I
+
+    move-result v1
+
+    invoke-static {p0, p1, p2, v0, v1}, Lcom/autonavi/portable/PortableSpeedLayout;->layoutAt(Landroid/view/View;Landroid/widget/TextView;Landroid/widget/TextView;II)V
+
+    :cond_0
+    return-void
+.end method
+
+.method private static needsPrepare(Landroid/widget/TextView;F)Z
+    .locals 3
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getIncludeFontPadding()Z
+
+    move-result v0
+
+    const/4 v1, 0x1
+
+    if-nez v0, :cond_1
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getMaxLines()I
+
+    move-result v0
+
+    if-ne v0, v1, :cond_1
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getGravity()I
+
+    move-result v0
+
+    const/16 v2, 0x11
+
+    if-ne v0, v2, :cond_1
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingLeft()I
+
+    move-result v0
+
+    if-nez v0, :cond_1
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingTop()I
+
+    move-result v0
+
+    if-nez v0, :cond_1
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingRight()I
+
+    move-result v0
+
+    if-nez v0, :cond_1
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingBottom()I
+
+    move-result v0
+
+    if-nez v0, :cond_1
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getTextSize()F
+
+    move-result p0
+
+    sub-float/2addr p0, p1
+
+    invoke-static {p0}, Ljava/lang/Math;->abs(F)F
+
+    move-result p0
+
+    const p1, 0x3dcccccd    # 0.1f
+
+    cmpl-float p0, p0, p1
+
+    if-lez p0, :cond_0
+
+    goto :goto_0
+
+    :cond_0
+    const/4 v1, 0x0
+
+    goto :goto_1
+
+    :cond_1
+    :goto_0
+    nop
+
+    :goto_1
+    return v1
+.end method
+
+.method private static place(Landroid/widget/TextView;IIII)V
+    .locals 2
+
+    nop
+
+    const/high16 v0, 0x40000000    # 2.0f
+
+    invoke-static {p3, v0}, Landroid/view/View$MeasureSpec;->makeMeasureSpec(II)I
+
+    move-result v1
+
+    invoke-static {p4, v0}, Landroid/view/View$MeasureSpec;->makeMeasureSpec(II)I
+
+    move-result v0
+
+    invoke-virtual {p0, v1, v0}, Landroid/widget/TextView;->measure(II)V
+
+    add-int/2addr p3, p1
+
+    add-int/2addr p4, p2
+
+    invoke-virtual {p0, p1, p2, p3, p4}, Landroid/widget/TextView;->layout(IIII)V
+
+    return-void
+.end method
+
+.method private static prepare(Landroid/widget/TextView;F)V
+    .locals 3
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getIncludeFontPadding()Z
+
+    move-result v0
+
+    const/4 v1, 0x0
+
+    if-eqz v0, :cond_0
+
+    invoke-virtual {p0, v1}, Landroid/widget/TextView;->setIncludeFontPadding(Z)V
+
+    :cond_0
+    invoke-virtual {p0}, Landroid/widget/TextView;->getMaxLines()I
+
+    move-result v0
+
+    const/4 v2, 0x1
+
+    if-eq v0, v2, :cond_1
+
+    invoke-virtual {p0, v2}, Landroid/widget/TextView;->setSingleLine(Z)V
+
+    :cond_1
+    invoke-virtual {p0}, Landroid/widget/TextView;->getGravity()I
+
+    move-result v0
+
+    const/16 v2, 0x11
+
+    if-eq v0, v2, :cond_2
+
+    invoke-virtual {p0, v2}, Landroid/widget/TextView;->setGravity(I)V
+
+    :cond_2
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingLeft()I
+
+    move-result v0
+
+    if-nez v0, :cond_3
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingTop()I
+
+    move-result v0
+
+    if-nez v0, :cond_3
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingRight()I
+
+    move-result v0
+
+    if-nez v0, :cond_3
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaddingBottom()I
+
+    move-result v0
+
+    if-eqz v0, :cond_4
+
+    :cond_3
+    invoke-virtual {p0, v1, v1, v1, v1}, Landroid/widget/TextView;->setPadding(IIII)V
+
+    :cond_4
+    invoke-virtual {p0}, Landroid/widget/TextView;->getTextSize()F
+
+    move-result v0
+
+    sub-float/2addr v0, p1
+
+    invoke-static {v0}, Ljava/lang/Math;->abs(F)F
+
+    move-result v0
+
+    const v2, 0x3dcccccd    # 0.1f
+
+    cmpl-float v0, v0, v2
+
+    if-lez v0, :cond_5
+
+    invoke-virtual {p0, v1, p1}, Landroid/widget/TextView;->setTextSize(IF)V
+
+    :cond_5
+    return-void
+.end method
+
+.method private static syncCapsuleCorner(Landroid/view/View;F)V
+    .locals 4
+
+    invoke-virtual {p0}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
+
+    move-result-object v0
+
+    instance-of v1, v0, Landroid/graphics/drawable/GradientDrawable;
+
+    if-nez v1, :cond_0
+
+    return-void
+
+    :cond_0
+    move-object v1, v0
+
+    check-cast v1, Landroid/graphics/drawable/GradientDrawable;
+
+    invoke-virtual {v1}, Landroid/graphics/drawable/GradientDrawable;->getShape()I
+
+    move-result v2
+
+    if-eqz v2, :cond_1
+
+    return-void
+
+    :cond_1
+    invoke-virtual {v1}, Landroid/graphics/drawable/GradientDrawable;->getCornerRadius()F
+
+    move-result v2
+
+    sub-float/2addr v2, p1
+
+    invoke-static {v2}, Ljava/lang/Math;->abs(F)F
+
+    move-result v2
+
+    const/high16 v3, 0x3fc00000    # 1.5f
+
+    cmpg-float v2, v2, v3
+
+    if-gtz v2, :cond_2
+
+    return-void
+
+    :cond_2
+    invoke-virtual {v1}, Landroid/graphics/drawable/GradientDrawable;->mutate()Landroid/graphics/drawable/Drawable;
+
+    move-result-object v1
+
+    instance-of v2, v1, Landroid/graphics/drawable/GradientDrawable;
+
+    if-nez v2, :cond_3
+
+    return-void
+
+    :cond_3
+    move-object v2, v1
+
+    check-cast v2, Landroid/graphics/drawable/GradientDrawable;
+
+    invoke-virtual {v2, p1}, Landroid/graphics/drawable/GradientDrawable;->setCornerRadius(F)V
+
+    if-eq v1, v0, :cond_4
+
+    invoke-virtual {p0, v1}, Landroid/view/View;->setBackground(Landroid/graphics/drawable/Drawable;)V
+
+    :cond_4
+    invoke-virtual {p0}, Landroid/view/View;->invalidate()V
+
+    return-void
+.end method
+
+.method private static syncChromeTree(Landroid/view/ViewGroup;Landroid/view/View;IIII)V
+    .locals 12
+
+    move/from16 v0, p5
+
+    invoke-virtual {p0}, Landroid/view/ViewGroup;->getChildCount()I
+
+    move-result v1
+
+    int-to-float v2, p2
+
+    const/high16 v3, 0x3f000000    # 0.5f
+
+    mul-float/2addr v2, v3
+
+    const/4 v3, 0x0
+
+    :goto_0
+    if-ge v3, v1, :cond_8
+
+    invoke-virtual {p0, v3}, Landroid/view/ViewGroup;->getChildAt(I)Landroid/view/View;
+
+    move-result-object v4
+
+    if-nez v4, :cond_0
+
+    goto :goto_4
+
+    :cond_0
+    if-eq v4, p1, :cond_6
+
+    invoke-virtual {v4}, Landroid/view/View;->getWidth()I
+
+    move-result v5
+
+    invoke-virtual {v4}, Landroid/view/View;->getHeight()I
+
+    move-result v6
+
+    if-lez v5, :cond_1
+
+    if-lez v6, :cond_1
+
+    move v7, v5
+
+    goto :goto_1
+
+    :cond_1
+    move v7, p2
+
+    :goto_1
+    if-lez v5, :cond_2
+
+    if-lez v6, :cond_2
+
+    move v8, v6
+
+    goto :goto_2
+
+    :cond_2
+    move v8, p3
+
+    :goto_2
+    if-lez v5, :cond_3
+
+    if-lez v6, :cond_3
+
+    invoke-static {v5, v6}, Ljava/lang/Math;->min(II)I
+
+    move-result v6
+
+    goto :goto_3
+
+    :cond_3
+    move/from16 v6, p4
+
+    :goto_3
+    const/4 v9, 0x2
+
+    if-eqz v5, :cond_4
+
+    sub-int v10, v5, p2
+
+    invoke-static {v10}, Ljava/lang/Math;->abs(I)I
+
+    move-result v10
+
+    if-gt v10, v9, :cond_5
+
+    :cond_4
+    invoke-static {v4, v7, v8, v6}, Lcom/autonavi/portable/PortableSpeedLayout;->syncRingDrawable(Landroid/view/View;III)V
+
+    :cond_5
+    if-lez v5, :cond_6
+
+    sub-int/2addr v5, p2
+
+    invoke-static {v5}, Ljava/lang/Math;->abs(I)I
+
+    move-result v5
+
+    if-gt v5, v9, :cond_6
+
+    invoke-static {v4, v2}, Lcom/autonavi/portable/PortableSpeedLayout;->syncCapsuleCorner(Landroid/view/View;F)V
+
+    :cond_6
+    const/4 v5, 0x1
+
+    if-ge v0, v5, :cond_7
+
+    instance-of v5, v4, Landroid/view/ViewGroup;
+
+    if-eqz v5, :cond_7
+
+    move-object v6, v4
+
+    check-cast v6, Landroid/view/ViewGroup;
+
+    add-int/lit8 v11, v0, 0x1
+
+    move-object v7, p1
+
+    move v8, p2
+
+    move v9, p3
+
+    move/from16 v10, p4
+
+    invoke-static/range {v6 .. v11}, Lcom/autonavi/portable/PortableSpeedLayout;->syncChromeTree(Landroid/view/ViewGroup;Landroid/view/View;IIII)V
+
+    :cond_7
+    :goto_4
+    add-int/lit8 v3, v3, 0x1
+
+    goto :goto_0
+
+    :cond_8
+    return-void
+.end method
+
+.method private static syncCircularChrome(Landroid/view/View;)V
+    .locals 6
+
+    invoke-virtual {p0}, Landroid/view/View;->getWidth()I
+
+    move-result v2
+
+    invoke-virtual {p0}, Landroid/view/View;->getHeight()I
+
+    move-result v3
+
+    if-lez v2, :cond_3
+
+    if-gtz v3, :cond_0
+
+    goto :goto_0
+
+    :cond_0
+    invoke-static {v2, v3}, Ljava/lang/Math;->min(II)I
+
+    move-result v4
+
+    invoke-static {p0, v2, v3, v4}, Lcom/autonavi/portable/PortableSpeedLayout;->syncRingDrawable(Landroid/view/View;III)V
+
+    invoke-virtual {p0}, Landroid/view/View;->getParent()Landroid/view/ViewParent;
+
+    move-result-object v0
+
+    instance-of v1, v0, Landroid/view/ViewGroup;
+
+    if-eqz v1, :cond_2
+
+    check-cast v0, Landroid/view/ViewGroup;
+
+    invoke-virtual {v0}, Landroid/view/ViewGroup;->getParent()Landroid/view/ViewParent;
+
+    move-result-object v1
+
+    instance-of v5, v1, Landroid/view/ViewGroup;
+
+    if-eqz v5, :cond_1
+
+    move-object v0, v1
+
+    check-cast v0, Landroid/view/ViewGroup;
+
+    :cond_1
+    const/4 v5, 0x0
+
+    move-object v1, p0
+
+    invoke-static/range {v0 .. v5}, Lcom/autonavi/portable/PortableSpeedLayout;->syncChromeTree(Landroid/view/ViewGroup;Landroid/view/View;IIII)V
+
+    :cond_2
+    return-void
+
+    :cond_3
+    :goto_0
+    return-void
+.end method
+
+.method private static syncRingDrawable(Landroid/view/View;III)V
+    .locals 10
+
+    invoke-virtual {p0}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
+
+    move-result-object v0
+
+    instance-of v1, v0, Landroid/graphics/drawable/LayerDrawable;
+
+    if-nez v1, :cond_0
+
+    return-void
+
+    :cond_0
+    move-object v1, v0
+
+    check-cast v1, Landroid/graphics/drawable/LayerDrawable;
+
+    invoke-virtual {v1}, Landroid/graphics/drawable/LayerDrawable;->getNumberOfLayers()I
+
+    move-result v2
+
+    const/4 v3, 0x2
+
+    if-ge v2, v3, :cond_1
+
+    return-void
+
+    :cond_1
+    const/4 v2, 0x1
+
+    invoke-virtual {v1, v2}, Landroid/graphics/drawable/LayerDrawable;->getDrawable(I)Landroid/graphics/drawable/Drawable;
+
+    move-result-object v4
+
+    instance-of v5, v4, Landroid/graphics/drawable/GradientDrawable;
+
+    if-eqz v5, :cond_8
+
+    move-object v5, v4
+
+    check-cast v5, Landroid/graphics/drawable/GradientDrawable;
+
+    invoke-virtual {v5}, Landroid/graphics/drawable/GradientDrawable;->getShape()I
+
+    move-result v5
+
+    const/4 v6, 0x3
+
+    if-eq v5, v6, :cond_2
+
+    goto/16 :goto_0
+
+    :cond_2
+    invoke-virtual {v4}, Landroid/graphics/drawable/Drawable;->getIntrinsicWidth()I
+
+    move-result v5
+
+    sub-int/2addr v5, p3
+
+    invoke-static {v5}, Ljava/lang/Math;->abs(I)I
+
+    move-result v5
+
+    if-gt v5, v3, :cond_3
+
+    invoke-virtual {v4}, Landroid/graphics/drawable/Drawable;->getIntrinsicHeight()I
+
+    move-result v4
+
+    sub-int/2addr v4, p3
+
+    invoke-static {v4}, Ljava/lang/Math;->abs(I)I
+
+    move-result v4
+
+    if-gt v4, v3, :cond_3
+
+    return-void
+
+    :cond_3
+    invoke-virtual {v1}, Landroid/graphics/drawable/LayerDrawable;->mutate()Landroid/graphics/drawable/Drawable;
+
+    move-result-object v1
+
+    instance-of v4, v1, Landroid/graphics/drawable/LayerDrawable;
+
+    if-nez v4, :cond_4
+
+    return-void
+
+    :cond_4
+    check-cast v1, Landroid/graphics/drawable/LayerDrawable;
+
+    int-to-float v4, p3
+
+    const/high16 v5, 0x40800000    # 4.0f
+
+    mul-float/2addr v4, v5
+
+    const/high16 v5, 0x42900000    # 72.0f
+
+    div-float/2addr v4, v5
+
+    invoke-static {v4}, Ljava/lang/Math;->round(F)I
+
+    move-result v4
+
+    invoke-static {v3, v4}, Ljava/lang/Math;->max(II)I
+
+    move-result v4
+
+    div-int/lit8 v5, p3, 0x2
+
+    sub-int/2addr v5, v4
+
+    invoke-static {v2, v5}, Ljava/lang/Math;->max(II)I
+
+    move-result v5
+
+    mul-int/lit8 v6, v5, 0x2
+
+    invoke-static {v3, v6}, Ljava/lang/Math;->max(II)I
+
+    move-result v3
+
+    const/4 v6, 0x0
+
+    invoke-virtual {v1, v6}, Landroid/graphics/drawable/LayerDrawable;->getDrawable(I)Landroid/graphics/drawable/Drawable;
+
+    move-result-object v7
+
+    invoke-virtual {v1, v2}, Landroid/graphics/drawable/LayerDrawable;->getDrawable(I)Landroid/graphics/drawable/Drawable;
+
+    move-result-object v8
+
+    instance-of v9, v7, Landroid/graphics/drawable/GradientDrawable;
+
+    if-eqz v9, :cond_5
+
+    check-cast v7, Landroid/graphics/drawable/GradientDrawable;
+
+    invoke-virtual {v7, v3, v3}, Landroid/graphics/drawable/GradientDrawable;->setSize(II)V
+
+    :cond_5
+    instance-of v7, v8, Landroid/graphics/drawable/GradientDrawable;
+
+    if-eqz v7, :cond_6
+
+    check-cast v8, Landroid/graphics/drawable/GradientDrawable;
+
+    invoke-virtual {v8, p3, p3}, Landroid/graphics/drawable/GradientDrawable;->setSize(II)V
+
+    sget v7, Landroid/os/Build$VERSION;->SDK_INT:I
+
+    const/16 v9, 0x1d
+
+    if-lt v7, v9, :cond_6
+
+    invoke-virtual {v8, v5}, Landroid/graphics/drawable/GradientDrawable;->setInnerRadius(I)V
+
+    invoke-virtual {v8, v4}, Landroid/graphics/drawable/GradientDrawable;->setThickness(I)V
+
+    :cond_6
+    invoke-virtual {v1, v6, v3, v3}, Landroid/graphics/drawable/LayerDrawable;->setLayerSize(III)V
+
+    invoke-virtual {v1, v2, p3, p3}, Landroid/graphics/drawable/LayerDrawable;->setLayerSize(III)V
+
+    invoke-virtual {v1, v6, v6, v6, v6}, Landroid/graphics/drawable/LayerDrawable;->setBounds(IIII)V
+
+    invoke-virtual {v1, v6, v6, p1, p2}, Landroid/graphics/drawable/LayerDrawable;->setBounds(IIII)V
+
+    if-eq v1, v0, :cond_7
+
+    invoke-virtual {p0, v1}, Landroid/view/View;->setBackground(Landroid/graphics/drawable/Drawable;)V
+
+    :cond_7
+    invoke-virtual {p0}, Landroid/view/View;->invalidate()V
+
+    return-void
+
+    :cond_8
+    :goto_0
+    return-void
+.end method
+
+.method private static textHeight(Landroid/widget/TextView;)I
+    .locals 2
+
+    invoke-virtual {p0}, Landroid/widget/TextView;->getPaint()Landroid/text/TextPaint;
+
+    move-result-object p0
+
+    invoke-virtual {p0}, Landroid/text/TextPaint;->getFontMetrics()Landroid/graphics/Paint$FontMetrics;
+
+    move-result-object p0
+
+    iget v0, p0, Landroid/graphics/Paint$FontMetrics;->descent:F
+
+    iget p0, p0, Landroid/graphics/Paint$FontMetrics;->ascent:F
+
+    sub-float/2addr v0, p0
+
+    float-to-double v0, v0
+
+    invoke-static {v0, v1}, Ljava/lang/Math;->ceil(D)D
+
+    move-result-wide v0
+
+    double-to-int p0, v0
+
+    const/4 v0, 0x1
+
+    invoke-static {v0, p0}, Ljava/lang/Math;->max(II)I
+
+    move-result p0
+
+    return p0
+.end method
+"""
 
 def replace_once(text: str, target: str, replacement: str, label: str) -> str:
     """精确替换唯一锚点；若锚点缺失或出现多次则立即拒绝，防止静默误改。"""
@@ -3054,20 +4083,394 @@ def _patch_abs_auto_proxy(text: str) -> str:
 
 
 def _patch_mvp_fragment_config(text: str) -> str:
-    """修复全屏切回虚拟屏时因语言未变而漏调 gd1.F(p1) 导致的主界面布局与点击热区失步。"""
+    """修复全屏与虚拟屏往返时漏检 densityDpi、复用旧 DPI 预加载缓存池及连续配置变更旧回调覆盖问题。"""
+    # 1) 新增 densityDpi 记忆字段 M3 与在途延迟回调引用 N3（按 DEX 字段字典序置于 L3 之后）
+    field_before = """.field public final L3:Lcom/autosdk/common/storage/MapSharePreference;
+
+.field public v1:Lspi/fd1;"""
+    field_after = """.field public final L3:Lcom/autosdk/common/storage/MapSharePreference;
+
+.field public M3:I
+
+.field public N3:Ljava/lang/Runnable;
+
+.field public v1:Lspi/fd1;"""
+    text = replace_once(text, field_before, field_after, 'spi/gd1.fields')
+
+    # 2) 构造方法初始化 M3 = -1
+    ctor_before = """    iput v0, p0, Lspi/gd1;->I3:I
+
+    iput v0, p0, Lspi/gd1;->J3:I"""
+    ctor_after = """    iput v0, p0, Lspi/gd1;->I3:I
+
+    iput v0, p0, Lspi/gd1;->J3:I
+
+    iput v0, p0, Lspi/gd1;->M3:I"""
+    text = replace_once(text, ctor_before, ctor_after, 'spi/gd1.<init>')
+
+    # 3) 视图初始化时同步记录当前 densityDpi 到 M3
+    init_before = """    iget p2, p1, Landroid/content/res/Configuration;->screenHeightDp:I
+
+    iput p2, p0, Lspi/gd1;->I3:I
+
+    iget p1, p1, Landroid/content/res/Configuration;->orientation:I"""
+    init_after = """    iget p2, p1, Landroid/content/res/Configuration;->screenHeightDp:I
+
+    iput p2, p0, Lspi/gd1;->I3:I
+
+    iget p2, p1, Landroid/content/res/Configuration;->densityDpi:I
+
+    iput p2, p0, Lspi/gd1;->M3:I
+
+    iget p1, p1, Landroid/content/res/Configuration;->orientation:I"""
+    text = replace_once(text, init_before, init_after, 'spi/gd1.initConfig')
+
+    # 4) H(Configuration) 纳入 densityDpi 比对，避免自适应虚拟屏逻辑视口接近主屏时被短路忽略
+    h_before = """    iget v0, p0, Lspi/gd1;->J3:I
+
+    if-ne v6, v0, :cond_2
+
+    if-nez v8, :cond_2
+
+    return-object v1"""
+    h_after = """    iget v0, p0, Lspi/gd1;->J3:I
+
+    if-ne v6, v0, :cond_2
+
+    iget v0, p1, Landroid/content/res/Configuration;->densityDpi:I
+
+    iget v2, p0, Lspi/gd1;->M3:I
+
+    if-ne v0, v2, :cond_2
+
+    if-nez v8, :cond_2
+
+    return-object v1"""
+    text = replace_once(text, h_before, h_after, 'spi/gd1.H')
+
+    # 5) F(Configuration) 扩为 .locals 13（v12 独立缓存 densityDpi，严禁在汇合点 :goto_1 后再读已被覆写的 p1）；
+    # 入口先撤回并清空在途 N3，再校验 Fragment 处于 added 状态。
+    f_entry_before = """.method public F(Landroid/content/res/Configuration;)V
+    .locals 12
+
+    const/4 v0, 0x1"""
+    f_entry_after = """.method public F(Landroid/content/res/Configuration;)V
+    .locals 13
+
+    iget-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    if-eqz v0, :cond_no_pending_cfg
+
+    invoke-static {v0}, Lcom/autosdk/bussiness/common/task/TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V
+
+    const/4 v0, 0x0
+
+    iput-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    :cond_no_pending_cfg
+    invoke-virtual {p0}, Landroidx/fragment/app/Fragment;->isAdded()Z
+
+    move-result v0
+
+    if-nez v0, :cond_added_ok
+
+    return-void
+
+    :cond_added_ok
+    const/4 v0, 0x1"""
+    text = replace_once(text, f_entry_before, f_entry_after, 'spi/gd1.F.entry')
+
+    # 6) 入口将 p1.densityDpi 存入独立寄存器 v12（后续多个分支会复用 p1 存 Object[] 或 MapSharePreference）
+    f_read_dpi_before = """    iget v6, p1, Landroid/content/res/Configuration;->orientation:I
+
+    const/4 v7, 0x2"""
+    f_read_dpi_after = """    iget v6, p1, Landroid/content/res/Configuration;->orientation:I
+
+    iget v12, p1, Landroid/content/res/Configuration;->densityDpi:I
+
+    const/4 v7, 0x2"""
+    text = replace_once(text, f_read_dpi_before, f_read_dpi_after, 'spi/gd1.F.readDpi')
+
+    # 7) 语言变更提前返回分支同步记录最新 densityDpi
+    f_lang_before = """    invoke-virtual {p1, v0, v1}, Lcom/autosdk/bussiness/layer/LayerController;->updateStyle(IZ)V
+
+    return-void"""
+    f_lang_after = """    invoke-virtual {p1, v0, v1}, Lcom/autosdk/bussiness/layer/LayerController;->updateStyle(IZ)V
+
+    iput v12, p0, Lspi/gd1;->M3:I
+
+    return-void"""
+    text = replace_once(text, f_lang_before, f_lang_after, 'spi/gd1.F.langSaveDpi')
+
+    # 8) 屏幕方向/尺寸/DPI 变更分发前统一清空 l70/n70/m70 预加载缓存池，杜绝复用主屏 240dpi 旧视图
+    f_dispatch_before = """    :goto_0
+    iget-object v0, p0, Lspi/gd1;->v2:Lspi/ed1;
+
+    invoke-interface {v0, p1}, Lspi/ed1;->onConfigurationChanged(Landroid/content/res/Configuration;)V
+
+    goto/16 :goto_1"""
+    f_dispatch_after = """    :goto_0
+    invoke-static {}, Lspi/l70;->n()Lspi/l70;
+
+    move-result-object v0
+
+    invoke-virtual {v0}, Lspi/k70;->m()V
+
+    invoke-static {}, Lspi/n70;->n()Lspi/n70;
+
+    move-result-object v0
+
+    invoke-virtual {v0}, Lspi/k70;->m()V
+
+    invoke-static {}, Lspi/m70;->n()Lspi/m70;
+
+    move-result-object v0
+
+    invoke-virtual {v0}, Lspi/k70;->m()V
+
+    iget-object v0, p0, Lspi/gd1;->v2:Lspi/ed1;
+
+    invoke-interface {v0, p1}, Lspi/ed1;->onConfigurationChanged(Landroid/content/res/Configuration;)V
+
+    goto/16 :goto_1"""
+    text = replace_once(text, f_dispatch_before, f_dispatch_after, 'spi/gd1.F.clearPreload')
+
+    # 9) 补齐纯 densityDpi 变更分发分支，并在公共尾部直接从 v12 写入 M3（严禁访问 p1）
+    f_dpi_before = """    :cond_6
+    invoke-static {}, Lspi/ac0;->B()Z"""
+    f_dpi_after = """    :cond_6
+    iget v9, p0, Lspi/gd1;->M3:I
+
+    if-eq v12, v9, :cond_dpi_same
+
+    iput v12, p0, Lspi/gd1;->M3:I
+
+    iget-object v8, p0, Lspi/gd1;->v2:Lspi/ed1;
+
+    if-eqz v8, :cond_dpi_same
+
+    goto/16 :goto_0
+
+    :cond_dpi_same
+    invoke-static {}, Lspi/ac0;->B()Z"""
+    text = replace_once(text, f_dpi_before, f_dpi_after, 'spi/gd1.F.dpiBranch')
+
+    f_tail_before = """    iput v4, p0, Lspi/gd1;->I3:I
+
+    iput v5, p0, Lspi/gd1;->J3:I
+
+    return-void"""
+    f_tail_after = """    iput v4, p0, Lspi/gd1;->I3:I
+
+    iput v5, p0, Lspi/gd1;->J3:I
+
+    iput v12, p0, Lspi/gd1;->M3:I
+
+    return-void"""
+    text = replace_once(text, f_tail_before, f_tail_after, 'spi/gd1.F.tail')
+
+    # 10) onConfigurationChanged 在 H()==null 早退路径取消旧延迟任务（消除 A->B->A 快速回弹反向覆盖）
+    cancel_null_before = """    if-nez v0, :cond_0
+
+    iget-object p1, p1, Landroid/content/res/Configuration;->locale:Ljava/util/Locale;"""
+    cancel_null_after = """    if-nez v0, :cond_0
+
+    iget-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    if-eqz v0, :cond_cancel_null_done
+
+    invoke-static {v0}, Lcom/autosdk/bussiness/common/task/TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V
+
+    const/4 v0, 0x0
+
+    iput-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    :cond_cancel_null_done
+    iget-object p1, p1, Landroid/content/res/Configuration;->locale:Ljava/util/Locale;"""
+    text = replace_once(text, cancel_null_before, cancel_null_after, 'spi/gd1.onConfigurationChanged.cancelOnNull')
+
+    # 11) onDestroy / onDestroyView 撤回并清空在途 N3，防止 back stack 已销毁视图被旧配置回调穿透
+    destroy_before = """.method public onDestroy()V
+    .locals 3
+
+    const/4 v0, 0x1"""
+    destroy_after = """.method public onDestroy()V
+    .locals 3
+
+    iget-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    if-eqz v0, :cond_d_no_cfg
+
+    invoke-static {v0}, Lcom/autosdk/bussiness/common/task/TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V
+
+    const/4 v0, 0x0
+
+    iput-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    :cond_d_no_cfg
+    const/4 v0, 0x1"""
+    text = replace_once(text, destroy_before, destroy_after, 'spi/gd1.onDestroy')
+
+    destroy_view_before = """.method public onDestroyView()V
+    .locals 3
+
+    const/4 v0, 0x1"""
+    destroy_view_after = """.method public onDestroyView()V
+    .locals 3
+
+    iget-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    if-eqz v0, :cond_dv_no_cfg
+
+    invoke-static {v0}, Lcom/autosdk/bussiness/common/task/TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V
+
+    const/4 v0, 0x0
+
+    iput-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    :cond_dv_no_cfg
+    const/4 v0, 0x1"""
+    text = replace_once(text, destroy_view_before, destroy_view_after, 'spi/gd1.onDestroyView')
+
+    # 12) onConfigurationChanged 去掉语言限制，并在连发配置变更时取消旧延迟任务仅保留最新配置
     before = """    iput-boolean v0, p0, Lcom/autosdk/framework/fragmentcontainer/BaseFragment;->u:Z
 
     invoke-virtual {p0, p1}, Lspi/gd1;->G(Landroid/content/res/Configuration;)V
 
     if-eqz v0, :cond_2
 
-    new-instance v0, Lspi/gd1$b;"""
+    new-instance v0, Lspi/gd1$b;
+
+    invoke-direct {v0, p0, p1}, Lspi/gd1$b;-><init>(Lspi/gd1;Landroid/content/res/Configuration;)V
+
+    const-wide/16 v1, 0x64
+
+    invoke-static {v0, v1, v2}, Lcom/autosdk/bussiness/common/task/TaskManager;->postDelayed(Ljava/lang/Runnable;J)V"""
     after = """    iput-boolean v0, p0, Lcom/autosdk/framework/fragmentcontainer/BaseFragment;->u:Z
 
     invoke-virtual {p0, p1}, Lspi/gd1;->G(Landroid/content/res/Configuration;)V
 
-    new-instance v0, Lspi/gd1$b;"""
+    iget-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    if-eqz v0, :cond_no_prev_cfg
+
+    invoke-static {v0}, Lcom/autosdk/bussiness/common/task/TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V
+
+    :cond_no_prev_cfg
+    new-instance v0, Lspi/gd1$b;
+
+    invoke-direct {v0, p0, p1}, Lspi/gd1$b;-><init>(Lspi/gd1;Landroid/content/res/Configuration;)V
+
+    iput-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;
+
+    const-wide/16 v1, 0x64
+
+    invoke-static {v0, v1, v2}, Lcom/autosdk/bussiness/common/task/TaskManager;->postDelayed(Ljava/lang/Runnable;J)V"""
     return replace_once(text, before, after, 'spi/gd1.onConfigurationChanged')
+
+
+def _patch_dpi_util(text: str) -> str:
+    """修复 DiLink 3.0(isRPlatform) 下 DPIUtil.y 仅更新 Application 资源及跨屏 widthPixels/heightPixels 僵死问题。"""
+    before = """    invoke-virtual/range {p0 .. p0}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+
+    move-result-object v3
+
+    invoke-virtual {v3}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;
+
+    move-result-object v3
+
+    invoke-virtual/range {p0 .. p0}, Landroid/content/Context;->getApplicationContext()Landroid/content/Context;
+
+    move-result-object v4
+
+    invoke-virtual {v4}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+
+    move-result-object v4
+
+    invoke-virtual {v4, v1, v3}, Landroid/content/res/Resources;->updateConfiguration(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V"""
+    after = """    invoke-virtual/range {p0 .. p0}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+
+    move-result-object v3
+
+    invoke-virtual {v3}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;
+
+    move-result-object v3
+
+    new-instance v5, Landroid/util/DisplayMetrics;
+
+    invoke-direct {v5}, Landroid/util/DisplayMetrics;-><init>()V
+
+    invoke-virtual {v5, v3}, Landroid/util/DisplayMetrics;->setTo(Landroid/util/DisplayMetrics;)V
+
+    iget v6, v1, Landroid/content/res/Configuration;->screenWidthDp:I
+
+    if-lez v6, :cond_keep_metrics_px
+
+    iget v7, v1, Landroid/content/res/Configuration;->screenHeightDp:I
+
+    if-lez v7, :cond_keep_metrics_px
+
+    iget v8, v1, Landroid/content/res/Configuration;->densityDpi:I
+
+    if-lez v8, :cond_keep_metrics_px
+
+    int-to-float v8, v8
+
+    const/high16 v9, 0x43200000    # 160.0f
+
+    div-float/2addr v8, v9
+
+    int-to-float v6, v6
+
+    mul-float/2addr v6, v8
+
+    invoke-static {v6}, Ljava/lang/Math;->round(F)I
+
+    move-result v6
+
+    iput v6, v5, Landroid/util/DisplayMetrics;->widthPixels:I
+
+    int-to-float v7, v7
+
+    mul-float/2addr v7, v8
+
+    invoke-static {v7}, Ljava/lang/Math;->round(F)I
+
+    move-result v7
+
+    iput v7, v5, Landroid/util/DisplayMetrics;->heightPixels:I
+
+    :cond_keep_metrics_px
+    instance-of v4, v0, Landroid/app/Activity;
+
+    if-eqz v4, :cond_sync_app_res
+
+    invoke-virtual/range {p0 .. p0}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+
+    move-result-object v4
+
+    invoke-virtual {v4, v1, v5}, Landroid/content/res/Resources;->updateConfiguration(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V
+
+    :cond_sync_app_res
+    invoke-virtual/range {p0 .. p0}, Landroid/content/Context;->getApplicationContext()Landroid/content/Context;
+
+    move-result-object v4
+
+    invoke-virtual {v4}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+
+    move-result-object v4
+
+    invoke-virtual {v4, v1, v5}, Landroid/content/res/Resources;->updateConfiguration(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V"""
+    return replace_once(text, before, after, 'DPIUtil.y.syncActivityResources')
+
+
+def _patch_portable_speed_layout(text: str) -> str:
+    """将车速球排版改为同步更新字号并自适应校准跨 DPI 圆环内径与底盘圆角，根除异步 post 竞态与圆环缩水。"""
+    if '.class public final Lcom/autonavi/portable/PortableSpeedLayout;' not in text:
+        raise RuntimeError('Unexpected PortableSpeedLayout.smali header')
+    if 'Lcom/autonavi/portable/PortableSpeedLayout$1;' not in text:
+        raise RuntimeError('Missing original async PortableSpeedLayout$1 anchor')
+    return PORTABLE_SPEED_LAYOUT_SMALI
 
 
 def _patch_location_controller(text: str) -> str:
@@ -3130,9 +4533,11 @@ _PATCHERS = {
     'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali': _patch_byd_auto_speed,
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali': _patch_abs_auto_proxy,
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali': _patch_location_controller,
+    'smali_classes10/com/autosdk/common/utils/DPIUtil.smali': _patch_dpi_util,
     'smali_classes15/com/byd/automap/application/AutoApplication.smali': _patch_auto_application,
     'smali_classes16/com/autonavi/portable/LaneDefaults.smali': _patch_lane_defaults,
     'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali': _patch_lane_recovery,
+    'smali_classes17/com/autonavi/portable/PortableSpeedLayout.smali': _patch_portable_speed_layout,
 }
 
 _LABEL_RE = re.compile(

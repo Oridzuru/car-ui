@@ -24,6 +24,7 @@ from patch import (  # noqa: E402
     INPUT_SHA256,
     LANE_DEFAULTS_SMALI,
     PACKAGE,
+    PORTABLE_SPEED_LAYOUT_SMALI,
     TARGET_DEX_TO_DIR,
     TYPO_CARLIE,
     WHITELISTED_BYD_PROXIES,
@@ -952,7 +953,43 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         self.assertIn('.catchall {:try_start_0 .. :try_end_0} :catchall_0', proxy)
 
         gd1 = (decoded_root / 'smali_classes9/spi/gd1.smali').read_text(encoding='utf-8')
-        self.assertIn('invoke-virtual {p0, p1}, Lspi/gd1;->G(Landroid/content/res/Configuration;)V\n\n    new-instance v0, Lspi/gd1$b;', gd1)
+        self.assertIn('.field public M3:I', gd1)
+        self.assertIn('.field public N3:Ljava/lang/Runnable;', gd1)
+        self.assertIn('Landroid/content/res/Configuration;->densityDpi:I', gd1)
+        self.assertEqual(5, gd1.count('TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V'))
+        self.assertIn('iput-object v0, p0, Lspi/gd1;->N3:Ljava/lang/Runnable;', gd1)
+        gd1_f = gd1.split('.method public F(Landroid/content/res/Configuration;)V', 1)[1].split('.end method', 1)[0]
+        self.assertIn('.locals 13', gd1_f)
+        self.assertIn('iget v12, p1, Landroid/content/res/Configuration;->densityDpi:I', gd1_f)
+        self.assertIn('Landroidx/fragment/app/Fragment;->isAdded()Z', gd1_f)
+        self.assertEqual(2, gd1_f.count('Lspi/l70;->n()Lspi/l70;'))
+        self.assertEqual(2, gd1_f.count('Lspi/n70;->n()Lspi/n70;'))
+        self.assertEqual(2, gd1_f.count('Lspi/m70;->n()Lspi/m70;'))
+        # 公共尾部严禁再次访问 p1（原方法多个分支覆写 p1 为 Object[]/MapSharePreference，避免 ART VerifyError）
+        gd1_f_tail = gd1_f.rsplit('iput v4, p0, Lspi/gd1;->I3:I', 1)[1]
+        self.assertIn('iput v12, p0, Lspi/gd1;->M3:I', gd1_f_tail)
+        self.assertNotIn('p1', gd1_f_tail)
+        for lifecycle_method in ('onDestroy', 'onDestroyView'):
+            body = gd1.split(f'.method public {lifecycle_method}()V', 1)[1].split('.end method', 1)[0]
+            self.assertIn('TaskManager;->removeCallbacks(Ljava/lang/Runnable;)V', body)
+
+        dpi_util = (decoded_root / 'smali_classes10/com/autosdk/common/utils/DPIUtil.smali').read_text(encoding='utf-8')
+        dpi_y = dpi_util.split('.method public static declared-synchronized y(', 1)[1].split('.end method', 1)[0]
+        self.assertIn('instance-of v4, v0, Landroid/app/Activity;', dpi_y)
+        self.assertIn('Landroid/util/DisplayMetrics;->widthPixels:I', dpi_y)
+        self.assertIn('Landroid/util/DisplayMetrics;->heightPixels:I', dpi_y)
+        self.assertEqual(2, dpi_y.count('Landroid/content/res/Resources;->updateConfiguration('))
+
+        speed_layout = (roundtrip_root / 'smali_classes17/com/autonavi/portable/PortableSpeedLayout.smali').read_text(encoding='utf-8')
+        self.assertNotIn('PortableSpeedLayout$1', speed_layout)
+        self.assertIn('.method static access$000(Landroid/widget/TextView;F)V', speed_layout)
+        self.assertIn('.method private static syncCircularChrome(Landroid/view/View;)V', speed_layout)
+        self.assertIn('.method private static syncChromeTree(', speed_layout)
+        self.assertIn('.method private static syncRingDrawable(', speed_layout)
+        self.assertIn('GradientDrawable;->setInnerRadius(I)V', speed_layout)
+        self.assertIn('GradientDrawable;->setThickness(I)V', speed_layout)
+        self.assertIn('GradientDrawable;->setCornerRadius(F)V', speed_layout)
+        self.assertIn('LayerDrawable;->setLayerSize(III)V', speed_layout)
 
         # 核查销毁与重建路径全部重置失败计数，且移除 p1!=2 豁免、清理 hashLaneResource、对 mLaneService 判空
         sdk_imp = (decoded_root / 'smali_classes5/com/byd/sdk_model_lane/LaneSdkServiceImp.smali').read_text(encoding='utf-8')
@@ -983,6 +1020,18 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         self.assertIn('invoke-virtual {p5, v0, p4}, Lcom/autonavi/gbl/pos/PosService;->signalRecordSwitch', loc_ctrl)
         auto_app = (decoded_root / 'smali_classes15/com/byd/automap/application/AutoApplication.smali').read_text(encoding='utf-8')
         self.assertIn('invoke-direct {p0, v3}, Lcom/byd/automap/application/AutoApplication;->startTrackLeak(Z)V', auto_app)
+
+    def test_portable_speed_layout_sync_and_anchor_guard(self) -> None:
+        """验证 PortableSpeedLayout 同步更新字号与圆环/圆角自适应校准及防重复打补丁守卫。"""
+        self.assertNotIn('PortableSpeedLayout$1', PORTABLE_SPEED_LAYOUT_SMALI)
+        self.assertIn('.method static access$000(Landroid/widget/TextView;F)V', PORTABLE_SPEED_LAYOUT_SMALI)
+        self.assertIn('syncCircularChrome(Landroid/view/View;)V', PORTABLE_SPEED_LAYOUT_SMALI)
+        self.assertIn('GradientDrawable;->setInnerRadius(I)V', PORTABLE_SPEED_LAYOUT_SMALI)
+        self.assertIn('GradientDrawable;->setThickness(I)V', PORTABLE_SPEED_LAYOUT_SMALI)
+        self.assertIn('GradientDrawable;->setCornerRadius(F)V', PORTABLE_SPEED_LAYOUT_SMALI)
+        # 已有补丁结果再次打补丁必须因缺失原异步 Runnable 锚点而拒绝
+        with self.assertRaises(RuntimeError):
+            patch_smali(PORTABLE_SPEED_LAYOUT_SMALI, 'smali_classes17/com/autonavi/portable/PortableSpeedLayout.smali')
 
 
 if __name__ == '__main__':

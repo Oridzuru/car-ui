@@ -44,10 +44,11 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  private float uiScale=1f;
  private String laneScaleMode;
  private volatile boolean closed,active=true;
- private boolean gesture,useCore,resizing,resizeFailed,displayReleased,hibernated,backgrounded,darkTheme,receiverRegistered,needFocusRefresh=true,recheckPending;
+ private boolean gesture,useCore,resizing,resizeFailed,displayReleased,hibernated,backgrounded,darkTheme,receiverRegistered,needFocusRefresh=true,recheckPending,returningFromFullscreen;
  private int launchRetries,hibernateToken;
  private Bitmap snapshotBitmap;
  private final Runnable clearWakeCover=this::clearWakeCoverNow;
+ private final Runnable deferredEnsureDisplay=this::ensureDisplay;
  private final BroadcastReceiver packages=new BroadcastReceiver(){public void onReceive(Context c,Intent intent){
   if(closed||target==null||intent.getData()==null||!target.equals(intent.getData().getSchemeSpecificPart()))return;
   String action=intent.getAction();
@@ -116,7 +117,7 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
   if(pkg==null||pkg.isEmpty()){status("尚未选择应用");return;}
   ensurePackageReceiver();
   displayReleased=false;hibernated=false;hibernateToken++;
-  if(!pkg.equals(target)){cancelGesture();releasePresentation();placeholder.setImageDrawable(null);recycleSnapshot();target=pkg;cachedLabelPkg=null;cachedLabelText=null;needFocusRefresh=true;recheckPending=false;launchRetries=0;deferredUri=null;deferredProtocol=null;state.select(pkg);status("正在准备应用画面…");}
+  if(!pkg.equals(target)){cancelGesture();releasePresentation();placeholder.setImageDrawable(null);recycleSnapshot();target=pkg;cachedLabelPkg=null;cachedLabelText=null;needFocusRefresh=true;recheckPending=false;returningFromFullscreen=false;launchRetries=0;deferredUri=null;deferredProtocol=null;state.select(pkg);status("正在准备应用画面…");}
   ensureDisplay();launchIfNeeded();
  }
  void setUiScale(float value){
@@ -131,7 +132,7 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  void setActive(boolean next){
   if(closed)return;
   if(next&&state.fullscreen())return;
-  if(!next){active=false;needFocusRefresh=true;recheckPending=false;cancelGesture();state.cancelPending();deferredUri=null;deferredProtocol=null;}
+  if(!next){active=false;needFocusRefresh=true;recheckPending=false;returningFromFullscreen=false;cancelGesture();state.cancelPending();deferredUri=null;deferredProtocol=null;}
   else if(!active||displayReleased||hibernated||backgrounded){
    boolean silent=backgrounded&&!displayReleased&&display!=null&&state.started();
    boolean needRelaunch=backgrounded||displayReleased||display==null||!state.started();
@@ -229,6 +230,7 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
   displayReleased=false;
   needFocusRefresh=true;
   recheckPending=false;
+  returningFromFullscreen=false;
   state.retry();
   ensureDisplay();
   launchIfNeeded();
@@ -241,7 +243,7 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  void openFullscreen(Runnable action){openFullscreenChecked(()->{action.run();return true;},()->setActive(true));}
  void openFullscreenChecked(java.util.function.BooleanSupplier action,Runnable failed){openFullscreenChecked(action,failed,true);}
  void openFullscreenChecked(java.util.function.BooleanSupplier action,Runnable failed,boolean ownerVisible){
-  if(closed)return;hibernateToken++;recheckPending=false;setActive(false);int ticket=state.beginFullscreen();releasePresentation();presentationLease=LegacyPip.acquire(activity);status("正在打开全屏…");
+  if(closed)return;hibernateToken++;recheckPending=false;returningFromFullscreen=false;setActive(false);int ticket=state.beginFullscreen();releasePresentation();presentationLease=LegacyPip.acquire(activity);status("正在打开全屏…");
   worker.execute(()->{LegacyPip.drain();main.post(()->{
    if(!state.current(ticket)||!state.fullscreen())return;
    boolean opened=false;try{opened=action.getAsBoolean();}catch(Throwable error){Log.w("ZhuiMode2","fullscreen",error);}
@@ -264,13 +266,15 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
  }
  private void releasePresentation(){if(presentationLease!=null){presentationLease.close();presentationLease=null;}}
  void desktopStopped(){backgrounded=true;needFocusRefresh=true;state.desktopStopped();if(!state.fullscreen())releasePresentation();}
- boolean desktopReturned(){if(!state.desktopReturned())return false;needFocusRefresh=true;recheckPending=false;releasePresentation();return true;}
- void cancelFullscreen(){state.cancelFullscreen();needFocusRefresh=true;recheckPending=false;releasePresentation();}
+ boolean desktopReturned(){if(!state.desktopReturned())return false;needFocusRefresh=true;recheckPending=false;returningFromFullscreen=true;releasePresentation();return true;}
+ void cancelFullscreen(){state.cancelFullscreen();needFocusRefresh=true;recheckPending=false;returningFromFullscreen=false;releasePresentation();}
+ /** 系统配置变更时延至本帧布局落地后再一次性校核虚拟屏尺寸与 DPI，避免过渡期旧宽高 + 新 DPI 二次 resize。 */
+ void refreshDisplayMetrics(){if(!closed)postDeferredEnsureDisplay();}
  /** 拖动分割线期间暂停频繁 resize 虚拟屏，松手后再按最终尺寸一次性更新。 */
  void setResizing(boolean value){if(closed||resizing==value)return;resizing=value;if(!value)ensureDisplay();}
  /** 释放虚拟显示区句柄并暂止自动重建（直至 onResume 或用户手动重试），防止最小化过渡期竞态拉回地图。 */
- void releaseDisplay(){if(closed)return;displayReleased=true;hibernated=false;hibernateToken++;recheckPending=false;needFocusRefresh=true;cancelGesture();state.retry();releaseDisplayHandle();placeholder.setImageDrawable(null);recycleSnapshot();status("已释放显示区，点此重试恢复画面");}
- private void releaseDisplayHandle(){if(display!=null){try{display.release();}catch(Exception ignored){}display=null;}boundSurface=null;displayId=-1;width=0;height=0;dpi=0;resizeFailed=false;}
+ void releaseDisplay(){if(closed)return;main.removeCallbacks(deferredEnsureDisplay);displayReleased=true;hibernated=false;hibernateToken++;recheckPending=false;returningFromFullscreen=false;needFocusRefresh=true;cancelGesture();state.retry();releaseDisplayHandle();placeholder.setImageDrawable(null);recycleSnapshot();status("已释放显示区，点此重试恢复画面");}
+ private void releaseDisplayHandle(){if(display!=null){try{display.release();}catch(Exception ignored){}display=null;}boundSurface=null;displayId=-1;width=0;height=0;dpi=0;resizeFailed=false;returningFromFullscreen=false;}
  void returnToClassic(){setActive(false);cancelFullscreen();releaseDisplay();}
  void afterCommands(Runnable action){if(!closed)worker.execute(()->{LegacyPip.drain();main.post(()->{if(!closed)action.run();});});}
  String target(){return target;}
@@ -288,32 +292,58 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
   else if("应用未安装或没有启动入口".equals(detail))status("所选应用未安装\n请点“选地图”重新选择或安装");
   else status(where+"\n点此重试，或打开全屏");
  }
- @Override public void surfaceCreated(SurfaceHolder holder){boundSurface=null;needFocusRefresh=true;ensureDisplay();}
+ /** 检查 Surface 自身是否仍有待完成的布局请求，防止过渡尺寸提前触发虚拟屏 resize。 */
+ private boolean hasPendingLayout(){
+  return surface.isLayoutRequested();
+ }
+ private void postDeferredEnsureDisplay(){
+  main.removeCallbacks(deferredEnsureDisplay);
+  main.post(deferredEnsureDisplay);
+ }
+ @Override public void surfaceCreated(SurfaceHolder holder){
+  boundSurface=null;needFocusRefresh=true;
+  if(hasPendingLayout())postDeferredEnsureDisplay();
+  else{main.removeCallbacks(deferredEnsureDisplay);ensureDisplay();}
+ }
  @Override public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
   if(closed||w<100||h<100)return;
   if(width!=w||height!=h)cancelGesture();
-  ensureDisplay();
+  if(hasPendingLayout())postDeferredEnsureDisplay();
+  else{main.removeCallbacks(deferredEnsureDisplay);ensureDisplay(w,h);}
  }
  @Override public void surfaceDestroyed(SurfaceHolder holder){
+  main.removeCallbacks(deferredEnsureDisplay);
   cancelGesture();
   if(display!=null){
    try{bindDisplaySurface(null);}catch(Exception e){Log.w("ZhuiMode2","detach",e);}
    finally{boundSurface=null;}
   }else boundSurface=null;
  }
- private void ensureDisplay(){
+ /** 复核实际 VirtualDisplay 底层输出尺寸与密度，防止本地缓存与系统显示配置漂移。 */
+ private boolean displayConfigDrifted(int expectedW,int expectedH,int expectedDpi){
+  if(display==null)return false;
+  try{
+   Display d=display.getDisplay();
+   if(d==null)return false;
+   android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+   d.getRealMetrics(dm);
+   return dm.widthPixels>0&&dm.heightPixels>0&&dm.densityDpi>0
+    &&(dm.widthPixels!=expectedW||dm.heightPixels!=expectedH||dm.densityDpi!=expectedDpi);
+  }catch(Throwable ignored){return false;}
+ }
+ private void ensureDisplay(){ensureDisplay(surface.getWidth(),surface.getHeight());}
+ private void ensureDisplay(int nextWidth,int nextHeight){
   Surface currentSurface=surface.getHolder().getSurface();
-  if(closed||!active||displayReleased||hibernated||state.fullscreen()||surface.getWidth()<100||surface.getHeight()<100||currentSurface==null||!currentSurface.isValid())return;
+  if(closed||!active||displayReleased||hibernated||state.fullscreen()||nextWidth<100||nextHeight<100||currentSurface==null||!currentSurface.isValid())return;
   // 互联投屏宿主使用原始 DPI；高德车道导航在主地图宿主下走专用自适应/手动缩放，其余应用沿用原缩放策略。
   int deviceDpi=getResources().getDisplayMetrics().densityDpi;
-  int nextWidth=surface.getWidth(),nextHeight=surface.getHeight();
   int nextDpi=Policy.isProjection(target)?deviceDpi
    :(Policy.LANE_GUIDE.equals(target)&&laneScaleMode!=null
     ?Policy.laneDisplayDensity(deviceDpi,nextWidth,nextHeight,laneScaleMode)
     :Policy.displayDensity(deviceDpi,uiScale));
   if(display!=null){
    try{
-    if(!resizing&&(width!=nextWidth||height!=nextHeight||dpi!=nextDpi)){cancelGesture();display.resize(nextWidth,nextHeight,nextDpi);width=nextWidth;height=nextHeight;dpi=nextDpi;resizeFailed=false;}
+    if(!resizing&&(width!=nextWidth||height!=nextHeight||dpi!=nextDpi||displayConfigDrifted(nextWidth,nextHeight,nextDpi))){cancelGesture();display.resize(nextWidth,nextHeight,nextDpi);width=nextWidth;height=nextHeight;dpi=nextDpi;resizeFailed=false;}
     bindDisplaySurface(currentSurface);launchIfNeeded();return;
    }catch(Exception e){
     if(!resizeFailed){resizeFailed=true;fail("画面调整或重新绑定失败",e);return;}
@@ -383,7 +413,10 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
   if(closed||!active||displayId<0||target==null)return;
   final int ticket=state.begin();if(ticket<0)return;
   final String pkg=target;final int id=displayId;
-  status("正在打开 "+label(pkg)+"…\n首次使用需先完成原版的 ADB 与辅助功能授权");
+  // 从全屏热迁回已有存活虚拟屏时免盖黑底占位遮罩，失败时仍由 fail() 展示提示。
+  boolean warmReturn=returningFromFullscreen&&display!=null&&boundSurface!=null;
+  returningFromFullscreen=false;
+  if(!warmReturn)status("正在打开 "+label(pkg)+"…\n首次使用需先完成原版的 ADB 与辅助功能授权");
   worker.execute(()->{
    try{
     String component=component(pkg);
@@ -410,7 +443,7 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
   try{String text=activity.getPackageManager().getApplicationLabel(activity.getPackageManager().getApplicationInfo(pkg,0)).toString();cachedLabelPkg=pkg;cachedLabelText=text;return text;}
   catch(Exception e){return pkg;}
  }
- void retry(){if(closed||state.fullscreen())return;displayReleased=false;hibernated=false;hibernateToken++;recheckPending=false;needFocusRefresh=true;launchRetries=0;cancelGesture();injector=null;nextInjectorProbe=0;state.retry();configureIme();ensureDisplay();launchIfNeeded();}
+ void retry(){if(closed||state.fullscreen())return;displayReleased=false;hibernated=false;hibernateToken++;recheckPending=false;returningFromFullscreen=false;needFocusRefresh=true;launchRetries=0;cancelGesture();injector=null;nextInjectorProbe=0;state.retry();configureIme();ensureDisplay();launchIfNeeded();}
  void navigate(String uri){navigate(uri,null);}
  void navigateSaved(String place){String protocol=Policy.savedProtocol(target,place);if(protocol!=null)navigate(null,protocol);}
  private void navigate(String uri,String protocol){
@@ -501,5 +534,5 @@ final class AppHost extends FrameLayout implements SurfaceHolder.Callback, View.
   recycleSnapshot();
  }
  void close(){close(false);}
- void close(boolean retainPresentation){if(closed)return;if(retainPresentation&&state.fullscreen())LegacyPip.retainFullscreen();cancelGesture();coreTouch.close();closed=true;hibernateToken++;recheckPending=false;if(receiverRegistered){receiverRegistered=false;try{activity.unregisterReceiver(packages);}catch(IllegalArgumentException ignored){}}state.close();releasePresentation();main.removeCallbacksAndMessages(null);placeholder.setImageDrawable(null);recycleSnapshot();releaseDisplayHandle();worker.shutdownNow();}
+ void close(boolean retainPresentation){if(closed)return;if(retainPresentation&&state.fullscreen())LegacyPip.retainFullscreen();cancelGesture();coreTouch.close();closed=true;hibernateToken++;recheckPending=false;returningFromFullscreen=false;if(receiverRegistered){receiverRegistered=false;try{activity.unregisterReceiver(packages);}catch(IllegalArgumentException ignored){}}state.close();releasePresentation();main.removeCallbacksAndMessages(null);placeholder.setImageDrawable(null);recycleSnapshot();releaseDisplayHandle();worker.shutdownNow();}
 }

@@ -22,6 +22,7 @@ import org.json.*;
  */
 final class MediaCard extends LinearLayout {
  private static final long QQ_PROGRESS_TTL_MS=60000L;
+ private static final long PENDING_QQ_LYRIC_TTL_MS=5000L;
  private static final long POLL_WITH_LISTENER_MS=30000L;
  private static final long POLL_FALLBACK_MS=10000L;
  private static final long QQ_SYNC_FALLBACK_MS=1500L;
@@ -59,8 +60,8 @@ final class MediaCard extends LinearLayout {
  private long qqPosition=-1,qqDuration,qqReceived;
  private int qqState;
  private String qqTrack="";
- private boolean qqBroadcastActive;
- private long lastQqBroadcastAt=-10000L,qqControlSentAt=-10000L,lastQqHandshakeAt=-10000L;
+ private boolean qqBroadcastActive,qqExpiryHandshakeSent;
+ private long lastQqBroadcastAt=-10000L,lastQqProgressAt=-10000L,qqControlSentAt=-10000L,lastQqHandshakeAt=-10000L,lastSeekSentAt=-10000L;
  private MediaSession.Token lastQqSessionToken;
 
  // QQ 收藏红心与播放模式状态（支持串行 pending 保护、500ms 防抖、乐观更新与 1.5s 无回包自动回滚）。
@@ -74,9 +75,11 @@ final class MediaCard extends LinearLayout {
  };
  private final MediaSessionManager.OnActiveSessionsChangedListener sessionListener=controllers->onSessionsChanged();
 
- private LyricTimeline lyrics=EMPTY_LYRICS,qqLyricParsed=EMPTY_LYRICS,lastParsedSessionTimeline=EMPTY_LYRICS;
- private String lyricPackage="",lyricTrack="",lyricRaw="",ownedLyric="",lyricOwner="";
- private String lastParsedSessionRaw="",qqLyricRaw="",qqLyricCheckedRaw="",qqLyricTrack="";
+ private LyricTimeline lyrics=EMPTY_LYRICS,qqLyricParsed=EMPTY_LYRICS,lastParsedSessionTimeline=EMPTY_LYRICS,pendingQqLyricParsed=EMPTY_LYRICS;
+ private String lyricPackage="",lyricTrack="",lyricTitleKey="",lyricAlbumKey="",lyricRaw="",ownedLyric="",lyricOwner="";
+ private String lastParsedSessionRaw="",qqLyricRaw="",qqLyricFailedRaw="",qqLyricTrack="";
+ private String pendingQqLyricTitle="",pendingQqLyricArtist="",pendingQqLyricAlbum="",pendingQqLyricRaw="";
+ private long pendingQqLyricDuration,pendingQqLyricAt,lyricTrackDuration;
  private PlaybackState lyricState;
  private boolean hasLyricMetadata;
  private long lyricDuration;
@@ -177,7 +180,10 @@ final class MediaCard extends LinearLayout {
   progressTime.setTextColor(theme.muted);
   progressArea.addView(progressTime,new LinearLayout.LayoutParams(-1,0,1f));
   progressArea.setOnTouchListener((v,ev)->{
-   if(ev.getActionMasked()==MotionEvent.ACTION_UP&&v.getWidth()>0){seekToFraction(ev.getX()/v.getWidth());return true;}
+   if(ev.getActionMasked()==MotionEvent.ACTION_UP){
+    int innerWidth=v.getWidth()-v.getPaddingLeft()-v.getPaddingRight();
+    if(innerWidth>0){seekToFraction((ev.getX()-v.getPaddingLeft())/innerWidth);return true;}
+   }
    return ev.getActionMasked()==MotionEvent.ACTION_DOWN;
   });
   addView(progressArea,new LinearLayout.LayoutParams(-1,ui.dp(24)));
@@ -422,6 +428,7 @@ final class MediaCard extends LinearLayout {
  private final Runnable lyricTick=new Runnable(){
   @Override public void run(){
    if(!running)return;
+   requestQqProgressOnceOnExpiry();
    updateLyricLine();
    scheduleNextTick();
   }
@@ -429,13 +436,23 @@ final class MediaCard extends LinearLayout {
  private final Runnable qqExpireCheck=new Runnable(){
   @Override public void run(){
    if(!running)return;
+   requestQqProgressOnceOnExpiry();
    updateLyricLine();
+   scheduleNextTick();
   }
  };
- // 播控后仅当 1500ms 未收到任何 QQ 广播回包时才兜底握手 1 次。
+ /** QQ 实时进度 TTL 过期后仅触发一次重握手向 QQ 校准最新进度，杜绝单曲循环/长暂停死锁且不循环轰炸。 */
+ private void requestQqProgressOnceOnExpiry(){
+  if(qqExpiryHandshakeSent||qqPosition<0||!qqTrack.equals(lyricTrack)||hasQqProgress())return;
+  if(controller!=null&&QQ.equals(controller.getPackageName())){
+   qqExpiryHandshakeSent=true;
+   requestQqProgress();
+  }
+ }
+ // 播控或切歌后仅当 1500ms 未收到当前曲目的 QQ 有效进度/状态广播时才兜底握手 1 次，避免被播放模式等无关广播误取消。
  private final Runnable qqControlFallback=new Runnable(){
   @Override public void run(){
-   if(!running||lastQqBroadcastAt>=qqControlSentAt)return;
+   if(!running||lastQqProgressAt>=qqControlSentAt)return;
    requestQqProgress();
   }
  };
@@ -459,7 +476,7 @@ final class MediaCard extends LinearLayout {
   if(currentPlaying()){
    handler.postDelayed(lyricTick,computeNextTickDelayMs());
   }else if(hasQqProgress()){
-   long remaining=(QQ_PROGRESS_TTL_MS+50L)-Math.max(0L,SystemClock.elapsedRealtime()-qqReceived);
+   long remaining=(qqProgressTtlMs()+50L)-Math.max(0L,SystemClock.elapsedRealtime()-qqReceived);
    handler.postDelayed(qqExpireCheck,Math.max(100L,remaining));
   }
  }
@@ -469,7 +486,9 @@ final class MediaCard extends LinearLayout {
   long pos=playbackPosition();
   if(pos<0)return 500L;
   float speed=1f;
-  if(!hasQqProgress()&&lyricState!=null){
+  if(hasQqProgress()){
+   speed=qqPlaybackSpeed();
+  }else if(lyricState!=null){
    float s=lyricState.getPlaybackSpeed();
    if(!Float.isNaN(s)&&!Float.isInfinite(s)&&s>0.05f)speed=s;
   }
@@ -537,9 +556,10 @@ final class MediaCard extends LinearLayout {
    }catch(Exception ignored){}
    sessionListenerRegistered=false;
   }
-  // 注销广播期间无法监听暂停/拖动，必须失效瞬态 qqPosition/qqState 以免返回桌面时旧状态倒挂覆盖 MediaController；
+  // 注销广播期间无法监听暂停/拖动，必须失效瞬态 qqPosition/qqState 与握手去重窗口，避免 <1.2s 短切后台吞掉恢复握手；
   // 同曲目静态歌词缓存（qqLyricRaw/qqLyricParsed/qqLyricTrack）与播放模式（qqPlayMode）保留供零闪屏恢复。
   invalidateQqRealtimeProgress();
+  lastQqHandshakeAt=-10000L;
   lastRenderSignature="";
   bind(null);
  }
@@ -547,6 +567,7 @@ final class MediaCard extends LinearLayout {
  private void invalidateQqRealtimeProgress(){
   qqPosition=-1;
   qqTrack="";
+  qqExpiryHandshakeSent=false;
  }
 
  private String preferred(){
@@ -585,12 +606,12 @@ final class MediaCard extends LinearLayout {
  private void bind(MediaController next){
   if(controller!=null&&next!=null&&controller.getSessionToken().equals(next.getSessionToken())){renderIfChanged();return;}
   if(controller!=null&&callback!=null)try{controller.unregisterCallback(callback);}catch(Exception ignored){}
-  boolean switchingFromActiveSession=controller!=null&&next!=null;
   controller=next;
   callback=null;
   lastRenderSignature="";
-  if(switchingFromActiveSession&&!QQ.equals(next.getPackageName())){
-   clearQqSongCache();
+  if(next!=null&&!QQ.equals(next.getPackageName())){
+   clearQqSongCache(true);
+   qqBroadcastActive=false;
    lastQqSessionToken=null;
   }
   if(next!=null){
@@ -608,11 +629,7 @@ final class MediaCard extends LinearLayout {
     @Override public void onMetadataChanged(MediaMetadata data){if(controller==source)render();}
     @Override public void onPlaybackStateChanged(PlaybackState state){
      if(controller!=source)return;
-     // 若运行期 MediaController 推送了与缓存 qqState 矛盾的播放/暂停变更，立即失效旧 qqPosition 跟随真实状态。
-     if(qqPosition>=0&&state!=null&&playing(state)!=(qqState==2||qqState==1)){
-      invalidateQqRealtimeProgress();
-      if(QQ.equals(source.getPackageName()))scheduleQqSyncFallback();
-     }
+     syncQqProgressWithSystemState(source,state,true);
      render();
     }
     @Override public void onSessionDestroyed(){if(controller==source)bind(null);}
@@ -625,17 +642,115 @@ final class MediaCard extends LinearLayout {
   }
  }
 
- private void clearQqSongCache(){
+ private void clearQqSongCache(boolean clearPending){
   invalidateQqRealtimeProgress();
   qqLyricRaw="";
-  qqLyricCheckedRaw="";
+  qqLyricFailedRaw="";
   qqLyricTrack="";
   qqLyricParsed=EMPTY_LYRICS;
+  if(clearPending)clearPendingQqLyric();
   qqFavPending=false;
   handler.removeCallbacks(favRollback);
   qqFav=false;
   qqFavConfirmed=false;
   applyFavVisual();
+ }
+
+ private void clearPendingQqLyric(){
+  pendingQqLyricTitle="";
+  pendingQqLyricArtist="";
+  pendingQqLyricAlbum="";
+  pendingQqLyricRaw="";
+  pendingQqLyricParsed=EMPTY_LYRICS;
+  pendingQqLyricDuration=0L;
+  pendingQqLyricAt=0L;
+ }
+
+ /** 同步 QQ 本地广播进度与更新的系统 PlaybackState：处理播放/暂停矛盾及 QQ 应用内拖动进度条（不发广播仅推 PlaybackState）的场景。 */
+ private void syncQqProgressWithSystemState(MediaController source,PlaybackState state,boolean fromCallback){
+  if(qqPosition<0||state==null||source==null)return;
+  long updateTime=state.getLastPositionUpdateTime();
+  boolean newer=updateTime==0L||updateTime>qqReceived;
+  if(!newer)return;
+  boolean qqPlaying=qqState==2||qqState==1;
+  if(playing(state)!=qqPlaying){
+   invalidateQqRealtimeProgress();
+   if(fromCallback&&QQ.equals(source.getPackageName()))scheduleQqSyncFallback();
+   return;
+  }
+  // QQ 音乐应用内 Seek 或单曲循环归零仅推送同播放态新 PlaybackState，偏差 >2.5s 时立即同步并触发权威广播校准。
+  if(QQ.equals(source.getPackageName())&&updateTime>qqReceived&&qqTrack.equals(lyricTrack)&&qqDuration>0L&&state.getPosition()>=0L){
+   long est=qqPosition+(qqState==2?(long)(Math.max(0L,updateTime-qqReceived)*playbackSpeedOf(state)):0L);
+   long sysPos=Math.min(qqDuration,state.getPosition());
+   boolean ignoreInitZero=sysPos==0L&&est<3000L;
+   if(!ignoreInitZero&&Math.abs(sysPos-est)>2500L){
+    qqPosition=sysPos;
+    qqReceived=updateTime;
+    qqExpiryHandshakeSent=false;
+    if(fromCallback)scheduleQqSyncFallback();
+   }
+  }
+ }
+
+ private static String normText(CharSequence value){
+  return value==null?"":value.toString().trim();
+ }
+
+ /** 从 QQ 广播的 key_artist 数组提取标准化歌手名（保留原厂顺序用于归属校验）。 */
+ private static String extractQqBroadcastArtist(JSONObject data){
+  if(data==null)return "";
+  JSONArray arr=data.optJSONArray("key_artist");
+  if(arr==null||arr.length()==0)return "";
+  StringBuilder sb=new StringBuilder();
+  for(int i=0;i<arr.length();i++){
+   JSONObject item=arr.optJSONObject(i);
+   String singer=item==null?"":item.optString("singer","").trim();
+   if(singer.isEmpty())continue;
+   if(sb.length()>0)sb.append('/');
+   sb.append(singer);
+  }
+  return sb.toString();
+ }
+
+ /** 判定两段歌手文本是否冲突（兼容 QQ 广播 "&" 与系统 Metadata "/" 多歌手分隔，只要存在共同歌手即视为兼容）。 */
+ private static boolean artistsConflict(String first,String second){
+  if(first.isEmpty()||second.isEmpty())return false;
+  if(first.equalsIgnoreCase(second))return false;
+  String[] a=first.split("[/&、,]+");
+  String[] b=second.split("[/&、,]+");
+  for(String x:a){
+   String sx=x.trim();
+   if(sx.isEmpty())continue;
+   for(String y:b){
+    String sy=y.trim();
+    if(!sy.isEmpty()&&sx.equalsIgnoreCase(sy))return false;
+   }
+  }
+  return true;
+ }
+
+ /** 生成曲目稳定标识：QQ 音乐 3.16 的 MEDIA_ID 实为 AudioSessionId（同曲会跳变、异曲可复用），有歌名时改以标准化歌名+歌手识别曲目。 */
+ private static String resolveTrackKey(boolean qqPkg,String id,String titleStr,String artistStr){
+  if(qqPkg){
+   if(!titleStr.isEmpty())return "qq:"+titleStr+"|"+artistStr;
+   return id.isEmpty()?"name:|":"id:"+id;
+  }
+  if(!id.isEmpty())return "id:"+id;
+  return "name:"+titleStr+"|"+artistStr;
+ }
+
+ /** 校验 QQ 广播曲目字段与当前 MediaMetadata 是否归属同一首歌（允许空歌手/空专辑及 ±2s 时长舍入，明确冲突则拒收）。 */
+ private static boolean matchesQqBroadcast(MediaMetadata meta,String broadcastTitle,String broadcastArtist,String broadcastAlbum,long broadcastDuration){
+  if(meta==null||broadcastTitle.isEmpty())return false;
+  String metaTitle=normText(text(meta,MediaMetadata.METADATA_KEY_TITLE,MediaMetadata.METADATA_KEY_DISPLAY_TITLE));
+  if(metaTitle.isEmpty()||!metaTitle.equals(broadcastTitle))return false;
+  String metaArtist=normText(text(meta,MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,MediaMetadata.METADATA_KEY_ALBUM_ARTIST));
+  if(artistsConflict(metaArtist,broadcastArtist))return false;
+  String metaAlbum=normText(text(meta,MediaMetadata.METADATA_KEY_ALBUM));
+  if(!metaAlbum.isEmpty()&&!broadcastAlbum.isEmpty()&&!metaAlbum.equals(broadcastAlbum))return false;
+  long expectedDuration=meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
+  if(broadcastDuration>0&&expectedDuration>0&&Math.abs(expectedDuration-broadcastDuration)>2000L)return false;
+  return true;
  }
 
  private static CharSequence text(MediaMetadata data,String... keys){
@@ -716,10 +831,7 @@ final class MediaCard extends LinearLayout {
  private void render(){
   MediaMetadata data=controller==null?null:controller.getMetadata();
   PlaybackState st=controller==null?null:controller.getPlaybackState();
-  // 若 MediaController 状态更新时间晚于 qqReceived 且播放/暂停态矛盾，失效旧 qqPosition 防状态倒挂。
-  if(qqPosition>=0&&st!=null&&st.getLastPositionUpdateTime()>qqReceived&&playing(st)!=(qqState==2||qqState==1)){
-   invalidateQqRealtimeProgress();
-  }
+  syncQqProgressWithSystemState(controller,st,false);
   CharSequence name=text(data,MediaMetadata.METADATA_KEY_TITLE,MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
   CharSequence by=text(data,MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
   CharSequence titleText=name==null?"暂无播放内容":name;
@@ -735,7 +847,7 @@ final class MediaCard extends LinearLayout {
    art.setImageDrawable(valid?new RoundedCover(cover,ui.dp(14)):null);
    placeholder.setVisibility(valid?GONE:VISIBLE);
   }
-  updateLyrics(data);
+  updateLyrics(data,st);
   boolean active=currentPlaying();
   if(lastPlayingState==null||lastPlayingState!=active){
    lastPlayingState=active;
@@ -751,35 +863,68 @@ final class MediaCard extends LinearLayout {
   scheduleNextTick();
  }
 
- private void updateLyrics(MediaMetadata data){
-  lyricState=controller==null?null:controller.getPlaybackState();
+ private void updateLyrics(MediaMetadata data,PlaybackState stateSnapshot){
+  lyricState=stateSnapshot;
   hasLyricMetadata=controller!=null&&data!=null;
   lyricDuration=data==null?0:data.getLong(MediaMetadata.METADATA_KEY_DURATION);
   if(controller==null||data==null){updateLyricLine();return;}
   String pkg=controller.getPackageName();
+  boolean qqPkg=QQ.equals(pkg);
   if(!pkg.equals(lyricPackage)){
    lyricPackage=pkg;
    lyricTrack="";
+   lyricTitleKey="";
+   lyricAlbumKey="";
+   lyricTrackDuration=0L;
    lyricRaw="";
    ownedLyric="";
    lyricOwner="";
    lastParsedSessionRaw="";
    lastParsedSessionTimeline=EMPTY_LYRICS;
-   clearQqSongCache();
+   // 首次绑定/切入 QQ 时保留 5s 窗口内早到的 pendingQqLyric，切离 QQ 则彻底清空。
+   clearQqSongCache(!qqPkg);
    lyrics=EMPTY_LYRICS;
   }
-  CharSequence id=text(data,MediaMetadata.METADATA_KEY_MEDIA_ID);
-  String track=id!=null?"id:"+id:"name:"+text(data,MediaMetadata.METADATA_KEY_TITLE,MediaMetadata.METADATA_KEY_DISPLAY_TITLE)+"|"+text(data,MediaMetadata.METADATA_KEY_ARTIST);
+  String idStr=normText(text(data,MediaMetadata.METADATA_KEY_MEDIA_ID));
+  String titleStr=normText(text(data,MediaMetadata.METADATA_KEY_TITLE,MediaMetadata.METADATA_KEY_DISPLAY_TITLE));
+  String artistStr=normText(text(data,MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,MediaMetadata.METADATA_KEY_ALBUM_ARTIST));
+  String albumStr=normText(text(data,MediaMetadata.METADATA_KEY_ALBUM));
+  String track=resolveTrackKey(qqPkg,idStr,titleStr,artistStr);
   CharSequence raw=text(data,"android.media.metadata.LYRIC");
   String next=raw==null||raw.length()>131072?"":raw.toString();
-  boolean trackChanged=!track.equals(lyricTrack);
+  boolean albumConflict=qqPkg&&!albumStr.isEmpty()&&!lyricAlbumKey.isEmpty()&&!albumStr.equals(lyricAlbumKey);
+  boolean durationConflict=qqPkg&&lyricDuration>0L&&lyricTrackDuration>0L&&Math.abs(lyricDuration-lyricTrackDuration)>2000L;
+  boolean versionConflict=albumConflict||durationConflict;
+  boolean trackChanged=!track.equals(lyricTrack)||(qqPkg&&!lyricTrack.isEmpty()&&versionConflict);
+  // 同曲元数据分阶段补全（无标题 ID 补全歌名，或同歌名补全/暂缺歌手）且专辑/曲长无冲突时平滑迁移标识，避免误清空已收歌词与进度。
+  if(trackChanged&&!versionConflict&&qqPkg&&!lyricTrack.isEmpty()&&!track.isEmpty()){
+   boolean idToTitleEnriched=lyricTrack.startsWith("id:")&&!idStr.isEmpty()&&lyricTrack.equals("id:"+idStr)&&!titleStr.isEmpty();
+   boolean sameTitleArtistEnriched=!titleStr.isEmpty()&&titleStr.equals(lyricTitleKey)&&(lyricTrack.equals("qq:"+titleStr+"|")||artistStr.isEmpty());
+   if(idToTitleEnriched||sameTitleArtistEnriched){
+    // 若仅新元数据暂时缺歌手，保持既有完整曲目标识不降级；否则平滑迁移至更完整标识。
+    String targetTrack=sameTitleArtistEnriched&&artistStr.isEmpty()?lyricTrack:track;
+    String prevTrack=lyricTrack;
+    lyricTrack=targetTrack;
+    track=targetTrack;
+    if(!titleStr.isEmpty())lyricTitleKey=titleStr;
+    if(!albumStr.isEmpty())lyricAlbumKey=albumStr;
+    if(lyricDuration>0L)lyricTrackDuration=lyricDuration;
+    if(prevTrack.equals(lyricOwner))lyricOwner=targetTrack;
+    if(prevTrack.equals(qqTrack))qqTrack=targetTrack;
+    if(prevTrack.equals(qqLyricTrack))qqLyricTrack=targetTrack;
+    trackChanged=false;
+   }
+  }
   if(trackChanged){
    lyricTrack=track;
+   lyricTitleKey=titleStr;
+   lyricAlbumKey=albumStr;
+   lyricTrackDuration=lyricDuration;
    lyricRaw="";
    lastParsedSessionRaw="";
    lastParsedSessionTimeline=EMPTY_LYRICS;
    lyrics=EMPTY_LYRICS;
-   if(!track.equals(qqTrack)){
+   if(!track.equals(qqTrack)||versionConflict){
     invalidateQqRealtimeProgress();
     qqFavPending=false;
     handler.removeCallbacks(favRollback);
@@ -787,16 +932,34 @@ final class MediaCard extends LinearLayout {
     qqFavConfirmed=false;
     applyFavVisual();
    }
-   if(!track.equals(qqLyricTrack)){
+   if(!track.equals(qqLyricTrack)||versionConflict){
     qqLyricRaw="";
-    qqLyricCheckedRaw="";
+    qqLyricFailedRaw="";
     qqLyricTrack="";
     qqLyricParsed=EMPTY_LYRICS;
    }
+  }else{
+   if(!titleStr.isEmpty())lyricTitleKey=titleStr;
+   if(!albumStr.isEmpty())lyricAlbumKey=albumStr;
+   if(lyricDuration>0L)lyricTrackDuration=lyricDuration;
+  }
+  // 认领比 MediaMetadata 早到的同曲有效 update_lyric 广播，避免切歌乱序丢词。
+  if(qqPkg&&!track.isEmpty()&&!track.equals(qqLyricTrack)&&pendingQqLyricParsed.available()){
+   long age=SystemClock.elapsedRealtime()-pendingQqLyricAt;
+   if(age>=0L&&age<=PENDING_QQ_LYRIC_TTL_MS){
+    if(matchesQqBroadcast(data,pendingQqLyricTitle,pendingQqLyricArtist,pendingQqLyricAlbum,pendingQqLyricDuration)){
+     qqLyricRaw=pendingQqLyricRaw;
+     qqLyricFailedRaw="";
+     qqLyricTrack=track;
+     qqLyricParsed=pendingQqLyricParsed;
+     clearPendingQqLyric();
+    }
+   }else{
+    clearPendingQqLyric();
+   }
   }
   String sessionUsable=!next.isEmpty()&&next.equals(ownedLyric)&&!track.equals(lyricOwner)?"":next;
-  boolean qqPkg=QQ.equals(pkg);
-  // 短路复用：对有时间戳歌词与无时间戳纯文本均缓存解析结果，保证同一串歌词至多执行 1 次正则解析。
+  // 短路复用：对有时间戳歌词与无时间戳纯文本均缓存解析结果；同一首歌已拥有有效时间轴时，后续空/无词 Metadata 刷新不得将其清空。
   if(!sessionUsable.isEmpty()){
    if(!sessionUsable.equals(lastParsedSessionRaw)){
     lastParsedSessionRaw=sessionUsable;
@@ -805,19 +968,19 @@ final class MediaCard extends LinearLayout {
    if(lastParsedSessionTimeline.available()){
     lyricRaw=sessionUsable;
     lyrics=lastParsedSessionTimeline;
+    ownedLyric=sessionUsable;
+    lyricOwner=track;
    }else if(qqPkg&&track.equals(qqLyricTrack)&&qqLyricParsed.available()){
     lyricRaw=qqLyricRaw;
     lyrics=qqLyricParsed;
-   }else{
+   }else if(!lyrics.available()){
     lyricRaw=sessionUsable;
     lyrics=EMPTY_LYRICS;
    }
-   ownedLyric=sessionUsable;
-   lyricOwner=track;
   }else if(qqPkg&&track.equals(qqLyricTrack)&&qqLyricParsed.available()){
    lyricRaw=qqLyricRaw;
    lyrics=qqLyricParsed;
-  }else if(!lyricRaw.isEmpty()||lyrics.available()){
+  }else if(!lyrics.available()&&!lyricRaw.isEmpty()){
    lyricRaw="";
    lyrics=EMPTY_LYRICS;
   }
@@ -878,7 +1041,10 @@ final class MediaCard extends LinearLayout {
  private void requestQqProgress(){
   if(!running||controller==null||!QQ.equals(controller.getPackageName()))return;
   long now=SystemClock.elapsedRealtime();
-  if(now-lastQqHandshakeAt<QQ_HANDSHAKE_DEDUP_MS)return;
+  if(now-lastQqHandshakeAt<QQ_HANDSHAKE_DEDUP_MS){
+   if(!hasQqProgress())scheduleQqSyncFallback();
+   return;
+  }
   lastQqHandshakeAt=now;
   try{
    Intent request=new Intent(QQ_ACTION).setComponent(new ComponentName(QQ,QQ_RECEIVER));
@@ -902,10 +1068,14 @@ final class MediaCard extends LinearLayout {
   handler.postDelayed(qqControlFallback,QQ_SYNC_FALLBACK_MS);
  }
 
- private void markQqBroadcastReceived(){
-  lastQqBroadcastAt=SystemClock.elapsedRealtime();
+ private void markQqBroadcastReceived(boolean progressSynced){
+  long now=SystemClock.elapsedRealtime();
+  lastQqBroadcastAt=now;
   qqBroadcastActive=true;
-  handler.removeCallbacks(qqControlFallback);
+  if(progressSynced){
+   lastQqProgressAt=now;
+   handler.removeCallbacks(qqControlFallback);
+  }
  }
 
  private void receiveQqProgress(Intent intent){
@@ -926,20 +1096,41 @@ final class MediaCard extends LinearLayout {
      qqBroadcastActive=false;
      lastQqHandshakeAt=-10000L;
      handler.removeCallbacks(qqControlFallback);
-     clearQqSongCache();
+     clearQqSongCache(true);
      refreshAuxVisibilityIfNeeded();
      renderIfChanged();
     }
     return;
    }
 
-   if(controller==null||!QQ.equals(controller.getPackageName())||!"play".equals(module))return;
+   if(!"play".equals(module))return;
    JSONObject data=command.optJSONObject("data");
    if(data==null)return;
+   // 冷启首播时 update_lyric 可能早于 MediaSession 回调到达，controller 尚未绑定也先暂存 5s 供随后认领。
+   if(controller==null){
+    if("update_lyric".equals(method)&&data.optInt("code",0)==0){
+     String earlyTitle=data.optString("key_title","").trim();
+     String earlyLyric=data.optString("lyric","");
+     if(!earlyTitle.isEmpty()&&earlyLyric.length()>0&&earlyLyric.length()<=131072){
+      LyricTimeline parsed=LyricTimeline.parse(earlyLyric,true);
+      if(parsed.available()){
+       pendingQqLyricTitle=earlyTitle;
+       pendingQqLyricArtist=extractQqBroadcastArtist(data);
+       pendingQqLyricAlbum=data.optString("key_album","").trim();
+       pendingQqLyricDuration=data.optLong("total_time",0);
+       pendingQqLyricRaw=earlyLyric;
+       pendingQqLyricParsed=parsed;
+       pendingQqLyricAt=SystemClock.elapsedRealtime();
+      }
+     }
+    }
+    return;
+   }
+   if(!QQ.equals(controller.getPackageName()))return;
 
-   // 2) 播放模式回推（update_play_mode 不含曲目字段，独立校准并持久化）。
+   // 2) 播放模式回推（update_play_mode 不含曲目与进度字段，独立校准并持久化，不取消进度兜底）。
    if("update_play_mode".equals(method)){
-    markQqBroadcastReceived();
+    markQqBroadcastReceived(false);
     int nextMode=normalizePlayMode(data.optInt("play_mode",MODE_LIST));
     if(nextMode!=qqPlayMode){
      qqPlayMode=nextMode;
@@ -954,19 +1145,34 @@ final class MediaCard extends LinearLayout {
    int code=data.optInt("code",0);
    if("update_lyric".equals(method)&&code!=0)return;
 
-   MediaMetadata meta=controller.getMetadata();
-   CharSequence name=text(meta,MediaMetadata.METADATA_KEY_TITLE,MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
-   if(name==null||!name.toString().equals(data.optString("key_title")))return;
-   CharSequence albumName=text(meta,MediaMetadata.METADATA_KEY_ALBUM);
-   String broadcastAlbum=data.optString("key_album","");
-   if(albumName!=null&&!broadcastAlbum.isEmpty()&&!albumName.toString().equals(broadcastAlbum))return;
-   long expectedDuration=meta==null?0:meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
+   String broadcastTitle=data.optString("key_title","").trim();
+   String broadcastArtist=extractQqBroadcastArtist(data);
+   String broadcastAlbum=data.optString("key_album","").trim();
    long position=data.optLong("curr_time",-1),duration=data.optLong("total_time",0);
-   if(duration>0&&expectedDuration>0&&Math.abs(expectedDuration-duration)>2000)return;
+   MediaMetadata meta=controller.getMetadata();
+   if(!matchesQqBroadcast(meta,broadcastTitle,broadcastArtist,broadcastAlbum,duration)){
+    // 切歌时 update_lyric 广播可能早于系统 MediaMetadata 到达，暂存有效歌词供紧随其后的元数据认领。
+    if("update_lyric".equals(method)&&!broadcastTitle.isEmpty()){
+     String earlyLyric=data.optString("lyric","");
+     if(earlyLyric.length()>0&&earlyLyric.length()<=131072){
+      LyricTimeline parsed=LyricTimeline.parse(earlyLyric,true);
+      if(parsed.available()){
+       pendingQqLyricTitle=broadcastTitle;
+       pendingQqLyricArtist=broadcastArtist;
+       pendingQqLyricAlbum=broadcastAlbum;
+       pendingQqLyricDuration=duration;
+       pendingQqLyricRaw=earlyLyric;
+       pendingQqLyricParsed=parsed;
+       pendingQqLyricAt=SystemClock.elapsedRealtime();
+      }
+     }
+    }
+    return;
+   }
 
-   markQqBroadcastReceived();
+   PlaybackState st=controller.getPlaybackState();
    // 先同步当前曲目轨迹，确保广播状态与歌词严格绑定到当前曲目。
-   updateLyrics(meta);
+   updateLyrics(meta,st);
 
    boolean favUpdated=false;
    if(("update_state".equals(method)||"update_song".equals(method)||"update_fav".equals(method))&&data.has("key_is_fav")){
@@ -987,35 +1193,41 @@ final class MediaCard extends LinearLayout {
    if("update_lyric".equals(method)){
     String broadcastLyric=data.optString("lyric","");
     if(broadcastLyric.length()>0&&broadcastLyric.length()<=131072&&!lyricTrack.isEmpty()){
-     // 单次解析并缓存已校验字符串（含无时间戳空结果），避免重复广播或后续 render 二次正则解析。
-     LyricTimeline parsed;
-     if(broadcastLyric.equals(qqLyricCheckedRaw)&&lyricTrack.equals(qqLyricTrack)){
-      parsed=qqLyricParsed;
+     // 有效歌词缓存与无时间戳失败去重彻底分离，无效广播绝不覆写已有的有效时间轴。
+     if(lyricTrack.equals(qqLyricTrack)&&broadcastLyric.equals(qqLyricRaw)&&qqLyricParsed.available()){
+      // 同曲同有效歌词已缓存，直接跳过。
+     }else if(broadcastLyric.equals(qqLyricFailedRaw)){
+      // 同曲已知无时间戳文本，直接跳过。
      }else{
-      qqLyricCheckedRaw=broadcastLyric;
-      qqLyricTrack=lyricTrack;
-      parsed=LyricTimeline.parse(broadcastLyric,true);
-      qqLyricParsed=parsed;
-     }
-     if(parsed.available()&&!broadcastLyric.equals(qqLyricRaw)){
-      qqLyricRaw=broadcastLyric;
-      lyricAccepted=true;
+      LyricTimeline parsed=LyricTimeline.parse(broadcastLyric,true);
+      if(parsed.available()){
+       qqLyricRaw=broadcastLyric;
+       qqLyricFailedRaw="";
+       qqLyricTrack=lyricTrack;
+       qqLyricParsed=parsed;
+       lyricAccepted=true;
+      }else{
+       qqLyricFailedRaw=broadcastLyric;
+      }
      }
     }
    }
 
    boolean progressAccepted=false;
-   if(position>=0&&duration>0&&duration<=86400000L&&position<=duration){
-    int state="update_state".equals(method)?data.optInt("state",-1):qqTrack.equals(lyricTrack)&&qqPosition>=0?qqState:playing(controller.getPlaybackState())?2:3;
+   boolean inSeekGuard=!"update_state".equals(method)&&SystemClock.elapsedRealtime()-lastSeekSentAt<QQ_SYNC_FALLBACK_MS;
+   if(!inSeekGuard&&position>=0&&duration>0&&duration<=86400000L&&position<=duration){
+    int state="update_state".equals(method)?data.optInt("state",-1):qqTrack.equals(lyricTrack)&&qqPosition>=0?qqState:playing(st)?2:3;
     if(state>=0&&state<=4){
      qqPosition=position;
      qqDuration=duration;
      qqReceived=SystemClock.elapsedRealtime();
      qqState=state;
      qqTrack=lyricTrack;
+     qqExpiryHandshakeSent=false;
      progressAccepted=true;
     }
    }
+   markQqBroadcastReceived(progressAccepted);
    refreshAuxVisibilityIfNeeded();
    if(lyricAccepted||progressAccepted||favUpdated)render();
   }catch(Exception ignored){}
@@ -1077,7 +1289,7 @@ final class MediaCard extends LinearLayout {
   savePlayMode(target);
   applyPlayModeVisual();
   sendQqControl(target);
-  scheduleQqSyncFallback();
+  if(!qqBroadcastActive)scheduleQqSyncFallback();
  }
 
  private void toggleQqFav(){
@@ -1095,15 +1307,34 @@ final class MediaCard extends LinearLayout {
   sendQqControl(5);
  }
 
+ /** 播放态同曲按剩余曲长维持本地线性推算，防止无周期广播满 60 秒后断流；非播放态保持 60 秒安全过期并触发重握手校准。 */
+ private long qqProgressTtlMs(){
+  if(qqState==2&&qqDuration>0L){
+   long remain=Math.max(0L,qqDuration-Math.max(0L,qqPosition));
+   return Math.max(QQ_PROGRESS_TTL_MS,remain+15000L);
+  }
+  return QQ_PROGRESS_TTL_MS;
+ }
+ private static float playbackSpeedOf(PlaybackState state){
+  if(state!=null){
+   float s=state.getPlaybackSpeed();
+   if(!Float.isNaN(s)&&!Float.isInfinite(s)&&s>=0.25f&&s<=4f)return s;
+  }
+  return 1f;
+ }
+ private float qqPlaybackSpeed(){return playbackSpeedOf(lyricState);}
  private boolean hasQqProgress(){
-  return controller!=null&&QQ.equals(controller.getPackageName())&&qqPosition>=0&&qqTrack.equals(lyricTrack)&&SystemClock.elapsedRealtime()-qqReceived<QQ_PROGRESS_TTL_MS;
+  return controller!=null&&QQ.equals(controller.getPackageName())&&qqPosition>=0&&qqTrack.equals(lyricTrack)&&SystemClock.elapsedRealtime()-qqReceived<qqProgressTtlMs();
  }
  private boolean currentPlaying(){
   return hasQqProgress()?qqState==2||qqState==1:playing(controller==null?null:controller.getPlaybackState());
  }
  private long playbackPosition(){
   if(controller==null||!hasLyricMetadata)return -1;
-  if(hasQqProgress())return Math.min(qqDuration,qqPosition+(qqState==2?Math.max(0,SystemClock.elapsedRealtime()-qqReceived):0));
+  if(hasQqProgress()){
+   long elapsed=qqState==2?(long)(Math.max(0L,SystemClock.elapsedRealtime()-qqReceived)*qqPlaybackSpeed()):0L;
+   return Math.min(qqDuration,qqPosition+elapsed);
+  }
   if(qqPosition>=0&&qqTrack.equals(lyricTrack))return -1;
   if(lyricState==null||lyricState.getPosition()<0)return -1;
   long position=lyricState.getPosition();
@@ -1218,7 +1449,17 @@ final class MediaCard extends LinearLayout {
   long target=Math.max(0L,Math.min(duration,Math.round(duration*Math.max(0f,Math.min(1f,fraction)))));
   try{
    controller.getTransportControls().seekTo(target);
-   if(QQ.equals(controller.getPackageName()))scheduleQqSyncFallback();
+   if(QQ.equals(controller.getPackageName())){
+    lastSeekSentAt=SystemClock.elapsedRealtime();
+    if(hasQqProgress()){
+     // 乐观更新本地进度基准，消除新广播到达前的进度条与歌词闪回旧位置。
+     qqPosition=target;
+     qqReceived=lastSeekSentAt;
+     updateLyricLine();
+     scheduleNextTick();
+    }
+    scheduleQqSyncFallback();
+   }
   }catch(Exception ignored){}
  }
 

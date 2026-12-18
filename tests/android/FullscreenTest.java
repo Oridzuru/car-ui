@@ -342,4 +342,43 @@ public class FullscreenTest {
   assertEquals(Policy.LANE_GUIDE+"/com.byd.automap.activity.MainActivity",call(host,"component",new Class<?>[]{String.class},Policy.LANE_GUIDE));
  }
 
+ /** 验证全屏热迁回已有虚拟屏时免盖黑底遮罩，且 surfaceChanged 优先采用回调真实尺寸、配置变化同步刷新宿主。 */
+ @Test public void fullscreenWarmReturnSkipsOverlayAndUsesSurfaceChangedDimensions() throws Exception {
+  host.openFullscreen(()->{});drain();
+  host.desktopStopped();
+  host.desktopReturned();
+  View placeholder=(View)field(host,"placeholder");
+  View message=(View)field(host,"message");
+  placeholder.setVisibility(View.GONE);
+  message.setVisibility(View.GONE);
+  CountDownLatch release=block(worker());
+  try{
+   host.setActive(true);
+   assertEquals("全屏热迁回存活虚拟屏期间不应盖黑底遮罩",View.GONE,placeholder.getVisibility());
+   assertEquals("全屏热迁回存活虚拟屏期间不应盖提示浮层",View.GONE,message.getVisibility());
+  }finally{release.countDown();}
+  drain();
+  assertTrue("全屏热迁回后宿主应恢复启动态",host.isStarted());
+
+  // surfaceCreated 排队延迟校验后若立即收到非待定布局的 surfaceChanged，后者必须取消旧任务并不被 View 旧宽高覆写。
+  SurfaceView s=(SurfaceView)host.getChildAt(0);
+  s.requestLayout();
+  host.surfaceCreated(s.getHolder());
+  // 布局仍处于待定态时，过渡尺寸的 surfaceChanged 必须同样延迟合并，不能立刻以过渡尺寸 resize。
+  host.surfaceChanged(s.getHolder(),0,640,480);
+  assertNotEquals("待定布局期间不得以过渡尺寸过早 resize",640,field(host,"width"));
+  // 模拟布局完成清除 isLayoutRequested，再用真实回调尺寸触发 surfaceChanged 并排空主线程队列。
+  s.layout(0,0,1000,700);
+  host.layout(0,0,1000,700);
+  host.surfaceChanged(s.getHolder(),0,1462,813);
+  Shadows.shadowOf(Looper.getMainLooper()).idle();
+  assertEquals(1462,field(host,"width"));
+  assertEquals(813,field(host,"height"));
+
+  // 释放显示区句柄时必须同步复位 returningFromFullscreen，避免冷重建误跳遮罩。
+  host.desktopReturned();
+  host.releaseDisplay();
+  assertEquals(Boolean.FALSE,field(host,"returningFromFullscreen"));
+ }
+
 }
