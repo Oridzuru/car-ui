@@ -21,12 +21,21 @@ class RoadLaneTest(unittest.TestCase):
                  HERE / 'src/com/autonavi/portable/LaneProjection.java', HERE / 'tests/LaneModelTest.java'])
             run([JAVA_HOME / 'bin/java', '-ea', '-cp', work, 'com.autonavi.portable.LaneModelTest'])
 
+    def test_trip_tracker(self):
+        with tempfile.TemporaryDirectory() as work:
+            run([JAVA_HOME / 'bin/javac', '-encoding', 'UTF-8', '-cp', ANDROID, '-d', work,
+                 HERE / 'src/com/autonavi/portable/PortableTripTracker.java',
+                 HERE / 'tests/TripTrackerTest.java'])
+            run([JAVA_HOME / 'bin/java', '-ea', '-cp', os.pathsep.join([work, str(ANDROID)]),
+                 'com.autonavi.portable.TripTrackerTest'])
+
     def test_road_lane_dex(self):
         from road_lane import compile_road_lane
         with tempfile.TemporaryDirectory() as work:
             first = compile_road_lane(Path(work) / 'a')
             self.assertTrue(first.startswith(b'dex\n'))
             self.assertIn(b'Lcom/autonavi/portable/RoadLaneView;', first)
+            self.assertIn(b'Lcom/autonavi/portable/PortableTripTracker;', first)
             self.assertEqual(first, compile_road_lane(Path(work) / 'b'))
 
     def test_native_render(self):

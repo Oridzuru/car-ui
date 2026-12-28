@@ -138,6 +138,201 @@ def verify_entries(src_zf: zipfile.ZipFile, dst_zf: zipfile.ZipFile) -> tuple[in
     }
 
 
+def assert_trip_tracking_patches(smali_root: Path) -> None:
+    """统一核查正式导航行程修复与巡航自动追踪的全部 Smali 语义不变量，供 verify.py 与 test_patch.py 共享。"""
+    loc_base = (smali_root / 'smali_classes10/com/autosdk/bussiness/location/instrument/LocationBaseInstrument.smali').read_text(encoding='utf-8')
+    assert 'PortableTripTracker;->onLocInfo(Ljava/lang/Object;)V' in loc_base
+
+    ut_model = (smali_root / 'smali_classes10/com/autosdk/bussiness/user/model/UserTrackModel.smali').read_text(encoding='utf-8')
+    assert '.field private volatile iGpsInfoGetter:' in ut_model
+    add_obs = ut_model.split('.method public declared-synchronized addObserver(', 1)[1].split('.end method', 1)[0]
+    assert 'Ljava/util/List;->contains(Ljava/lang/Object;)Z' in add_obs and 'monitor-enter p0' in add_obs
+
+    navi_p = (smali_root / 'smali_classes10/com/autosdk/drive/navi/presenter/NaviPresenter.smali').read_text(encoding='utf-8')
+    navi_init = navi_p.split('.method public constructor <init>(', 1)[1].split('.end method', 1)[0]
+    assert 'iput-boolean p1, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z' in navi_init
+    assert 'const-string v3, ""\n\n    iput-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;' in navi_init
+    assert '->startGpsTrack(' not in navi_init
+    assert '->addObserver(Lcom/autonavi/gbl/user/usertrack/observer/IUserTrackObserver;)V' in navi_init
+    assert 'PortableTripTracker;->onNaviDestroy(Ljava/lang/Object;)V' in navi_p
+    assert navi_p.count('PortableTripTracker;->onExitNavi(Ljava/lang/Object;)V') == 2
+
+    # 副驾三处方法均完整校验开关、实时设置、关闭态、文件名与当前会话归属
+    dep_req = navi_p.split('.method private synthetic lambda$obtainGpsTrackDepInfo$53()V', 1)[1].split('.end method', 1)[0]
+    for token in ('->isTripTrack:Z', '->isInvolvedCloseGpsTrack:Z', 'TextUtils;->isEmpty(',
+                  'PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z',
+                  'PortableTripTracker;->isTripTrackEnabled()Z'):
+        assert token in dep_req and dep_req.index(token) < dep_req.index('->closeGpsTrack(')
+    dep_cb = navi_p.split('.method public onGpsTrackDepInfo(', 1)[1].split('.end method', 1)[0]
+    for token in ('->isTripTrack:Z', '->isInvolvedCloseGpsTrack:Z', 'Ljava/lang/String;->equals(Ljava/lang/Object;)Z',
+                  'PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z',
+                  'PortableTripTracker;->isTripTrackEnabled()Z'):
+        assert token in dep_cb and dep_cb.index(token) < dep_cb.index('Lspi/j60;->a()')
+    dep_restart = navi_p.split('.method private synthetic lambda$onGpsTrackDepInfo$39(', 1)[1].split('.end method', 1)[0]
+    for token in ('->isTripTrack:Z', '->isInvolvedCloseGpsTrack:Z', 'TextUtils;->isEmpty(',
+                  'PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z',
+                  'PortableTripTracker;->isTripTrackEnabled()Z'):
+        assert token in dep_restart and dep_restart.index(token) < dep_restart.index('PortableTripTracker;->restartNaviTrackIfAllowed(')
+    assert 'UserTrackUtil;->startGpsTrack(' not in dep_restart
+    assert 'move-object v1, p0' in dep_restart
+    restart_slice = dep_restart.split('move-object v1, p0', 1)[1].split('PortableTripTracker;->restartNaviTrackIfAllowed(', 1)[0]
+    assert not re.search(r'\b(?:move[^\n]*|const[^\n]*|iget[^\n]*|invoke[^\n]*\n\s*move-result[^\n]*)\bv1\b', restart_slice), \
+        'lambda$onGpsTrackDepInfo$39 v1(owner) 被意外覆写'
+    assert re.search(
+        r'move-object v2, p1\s+'
+        r'invoke-static/range \{v1 \.\. v6\}, Lcom/autonavi/portable/PortableTripTracker;->restartNaviTrackIfAllowed\(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;JLjava/lang/Object;\)V',
+        dep_restart,
+    )
+
+    # 导航退出的 closeGpsTrack 均受会话归属门控保护，并位于 onExitNavi 之前
+    on_dv = navi_p.split('.method public onDestroyView()V', 1)[1].split('.end method', 1)[0]
+    assert on_dv.index('PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z') < on_dv.index('->closeGpsTrack(')
+    assert on_dv.index('->closeGpsTrack(') < on_dv.index('PortableTripTracker;->onExitNavi(Ljava/lang/Object;)V')
+    on_stop = navi_p.split('.method public onNaviStop(JI)V', 1)[1].split('.end method', 1)[0]
+    assert on_stop.index('PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z') < on_stop.index('->closeGpsTrack(')
+    assert on_stop.index('->closeGpsTrack(') < on_stop.index('PortableTripTracker;->onExitNavi(Ljava/lang/Object;)V')
+
+    navi_y0 = (smali_root / 'smali_classes10/com/autosdk/drive/navi/presenter/NaviPresenter$y0.smali').read_text(encoding='utf-8')
+    assert 'PortableTripTracker;->onEnterNavi(Ljava/lang/Object;)V' in navi_y0
+    assert 'PortableTripTracker;->resolveContinueTrackFile(Ljava/lang/String;)Ljava/lang/String;' in navi_y0
+    assert '->getIncompleteTrailIds(I)[I' not in navi_y0
+    assert 'isTripTrack:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;\n\n    invoke-virtual {v4, v5, v1}' in navi_y0
+
+    ut = (smali_root / 'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil.smali').read_text(encoding='utf-8')
+    ut_close = ut.split('.method public onCloseGpsTrack(', 1)[1].split('.end method', 1)[0]
+    # 校验巡航写删前归属守卫分支方向、早退返回及精确跳转落点（通过反向引用防止跳错标签）
+    assert re.search(
+        r'invoke-static \{v3\}, Lcom/autonavi/portable/PortableTripTracker;->shouldProcessCruiseClose\(Ljava/lang/String;\)Z\s+'
+        r'move-result v7\s+'
+        r'if-nez v7, (:cond_\w+)\s+'
+        r'return-void\s+'
+        r'\1\s+'
+        r'if-nez v4, :cond_\w+',
+        ut_close,
+    ), 'onCloseGpsTrack 入口归属守卫分支方向或跳转落点错误'
+    assert ut_close.index('shouldProcessCruiseClose(') < ut_close.index('cleanupRejectedTrack(')
+    assert ut_close.index('shouldProcessCruiseClose(') < ut_close.index('persistBasicTripSnapshot(')
+    # 校验 v8=0 与 v9=-1 在传入回调/清理前保持恒定不被覆写（含无逗号的 move-result 形式）
+    assert 'const/4 v8, 0x0' in ut_close and 'const/4 v9, -0x1' in ut_close and 'const/4 v13, 0x1' in ut_close
+    v8_to_last_cb = ut_close.split('const/4 v8, 0x0', 1)[1].rsplit('cleanupRejectedTrack(', 1)[0]
+    assert not re.search(r'^\s*(?:const|move|iget|sget|aget)[^\n]*\bv8(?:\b|,)', v8_to_last_cb, re.MULTILINE), \
+        'onCloseGpsTrack 中 v8(false/0) 在回调/清理前被覆写'
+    v9_to_status = ut_close.split('const/4 v9, -0x1', 1)[1].split('if-ne v1, v9,', 1)[0]
+    assert not re.search(r'^\s*(?:const|move|iget|sget|aget)[^\n]*\bv9(?:\b|,)', v9_to_status, re.MULTILINE), \
+        'onCloseGpsTrack 中 v9(-1) 在 status 比较前被覆写'
+    assert ut_close.count('invoke-static {v3, v1, v8}, Lcom/autonavi/portable/PortableTripTracker;->onCruiseCloseCallback(Ljava/lang/String;IZ)V') == 2
+    assert re.search(
+        r'if-ne v1, v9, :cond_\w+\s+'
+        r'invoke-static \{v7, v2, v3, v9\}, Lcom/autonavi/portable/PortableTripTracker;->cleanupRejectedTrack\(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;I\)V\s+'
+        r'return-void',
+        ut_close,
+    ), 'status==-1 分支清理调用与参数不匹配'
+    # 严格锁定原厂 1000m (0x3e8) 门槛常量与比较方向
+    assert re.search(
+        r'const-wide/16 v16, 0x3e8\s+'
+        r'cmp-long v1, v14, v16\s+'
+        r'if-gez v1, :cond_\w+\s+'
+        r'invoke-static \{v7, v2, v3, v8\}, Lcom/autonavi/portable/PortableTripTracker;->cleanupRejectedTrack\(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;I\)V\s+'
+        r'return-void',
+        ut_close,
+    ), '原厂 1000m (0x3e8) 门槛或短距离清理分支异常'
+    # 严格锁定空点清洗后 trackPoints.isEmpty() 的比较方向与清理调用
+    assert re.search(
+        r'invoke-static \{v4\}, Lcom/autonavi/portable/PortableTripTracker;->sanitizeDepthInfo\(Ljava/lang/Object;\)V\s+'
+        r'iget-object v1, v4, Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;->trackPoints:Ljava/util/ArrayList;\s+'
+        r'invoke-virtual \{v1\}, Ljava/util/ArrayList;->isEmpty\(\)Z\s+'
+        r'move-result v1\s+'
+        r'if-eqz v1, :cond_\w+\s+'
+        r'new-array v1, v8, \[Ljava/lang/Object;\s+'
+        r'const-string v4, "onCloseGpsTrack\\uff1atrackPoints\.isEmpty ! "\s+'
+        r'invoke-static \{v10, v4, v1\}, Lcom/autosdk/bussiness/common/utils/Logger;->d\(Ljava/lang/String;Ljava/lang/String;\[Ljava/lang/Object;\)V\s+'
+        r'invoke-static \{v7, v2, v3, v8\}, Lcom/autonavi/portable/PortableTripTracker;->cleanupRejectedTrack\(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;I\)V\s+'
+        r'return-void',
+        ut_close,
+    ), 'trackPoints.isEmpty() 清洗或分支方向异常'
+    assert ut_close.count('invoke-static {v7, v2, v3, v8}, Lcom/autonavi/portable/PortableTripTracker;->cleanupRejectedTrack(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;I)V') == 2
+    assert '->delBehaviorData(' not in ut_close, 'onCloseGpsTrack 不应绕过 cleanupRejectedTrack 直接删库'
+    assert 'PortableTripTracker;->safeAverageSpeed(JJ)F' in ut_close and 'Ljava/math/BigDecimal;' not in ut
+    assert 'PortableTripTracker;->persistBasicTripSnapshot(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V' in ut_close
+    ut_dep = ut.split('.method public onGpsTrackDepInfo(', 1)[1].split('.end method', 1)[0]
+    assert re.search(
+        r'invoke-static \{p3\}, Lcom/autonavi/portable/PortableTripTracker;->shouldSettleRecoveredCruise\(Ljava/lang/String;\)Z\s+'
+        r'move-result v0\s+'
+        r'if-eqz v0, :cond_\w+\s+'
+        r'invoke-virtual \{p0, p1, p2, p3, p4\}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->onCloseGpsTrack\(',
+        ut_dep,
+    )
+    assert 'PortableTripTracker;->isCruiseTrackFile(' not in ut_dep
+    ut_start = ut.split('.method public onStartGpsTrack(', 1)[1].split('.end method', 1)[0]
+    assert 'PortableTripTracker;->onCruiseStartFailed(Ljava/lang/String;)V' in ut_start
+    assert 'PortableTripTracker;->isCruiseTrackFile(Ljava/lang/String;)Z' in ut_start
+
+    ut_c = (smali_root / 'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$c.smali').read_text(encoding='utf-8')
+    assert 'const/4 p1, 0x0' in ut_c
+    p1_to_ea0 = ut_c.split('const/4 p1, 0x0', 1)[1].split('Lspi/ea0;->A(I)V', 1)[0]
+    assert not re.search(r'^\s*(?:const|move|iget|sget|aget)[^\n]*\bp1(?:\b|,)', p1_to_ea0, re.MULTILINE), \
+        'UserTrackUtil$c 中 p1(0) 在调用 ea0.A(0) 前被覆写'
+    assert '->setBehaviorData(' not in ut_c, 'UserTrackUtil$c 不应绕过 commitFinalTripRecord 直接写库'
+    assert re.search(
+        r'invoke-static \{v0, v1, v2\}, Lcom/autonavi/portable/PortableTripTracker;->commitFinalTripRecord\(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;\)I\s+'
+        r'move-result v0\s+if-nez v0, :cond_\w+\s+'
+        r'invoke-static \{v1\}, Lcom/autonavi/portable/PortableTripTracker;->isCruiseTrackFile\(Ljava/lang/String;\)Z\s+'
+        r'move-result v0\s+if-nez v0, :cond_\w+\s+'
+        r'invoke-static \{p1\}, Lspi/ea0;->A\(I\)V',
+        ut_c,
+    ), 'UserTrackUtil$c 最终写库入口或成功分支异常'
+    assert '"trip_change"' in ut_c and '"local"' in ut_c
+    ut_g = (smali_root / 'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$g.smali').read_text(encoding='utf-8')
+    assert 'PortableTripTracker;->isCruiseTrackFile(Ljava/lang/String;)Z' in ut_g
+    assert 'if-eqz v3,' in ut_g and 'invoke-virtual {v3}, Lcom/autosdk/bussiness/common/POI;->getName()Ljava/lang/String;' in ut_g
+    ut_e = (smali_root / 'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$e.smali').read_text(encoding='utf-8')
+    assert 'PortableTripTracker;->isCruiseTrackFile(Ljava/lang/String;)Z' in ut_e and 'if-eqz v1, :cond_0' in ut_e
+
+    my_trip = (smali_root / 'smali_classes14/com/autosdk/user/presenter/mytrip/MyTripPresenter.smali').read_text(encoding='utf-8')
+    trip_io = my_trip.split('.method private synthetic lambda$getTripData$0(', 1)[1].split('.end method', 1)[0]
+    assert 'PortableTripTracker;->loadTripListSnapshot(Ljava/lang/Object;)Ljava/util/List;' in trip_io
+    assert '->mMyTripIds:[I' not in trip_io
+    trip_main = my_trip.split('.method private synthetic lambda$getTripData$1(', 1)[1].split('.end method', 1)[0]
+    assert re.search(
+        r'invoke-static \{p0, p1\}, Lcom/autonavi/portable/PortableTripTracker;->acceptTripListSnapshot\(Ljava/lang/Object;Ljava/util/List;\)\[I\s+'
+        r'move-result-object v0\s+'
+        r'if-nez v0, :cond_\w+\s+'
+        r'return-void\s+'
+        r':cond_\w+\s+'
+        r'iput-object v0, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripIds:\[I',
+        trip_main,
+    ), 'lambda$getTripData$1 过期快照拒绝分支方向或写回顺序异常'
+    trip_sel = my_trip.split('.method public onItemSelect(I)V', 1)[1].split('.end method', 1)[0]
+    assert re.search(
+        r'if-ltz p1, :cond_\w+\s+'
+        r'iget-object v1, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripItems:Ljava/util/ArrayList;\s+'
+        r'invoke-virtual \{v1\}, Ljava/util/ArrayList;->size\(\)I\s+'
+        r'move-result v1\s+'
+        r'if-ge p1, v1, :cond_\w+\s+'
+        r'iget-object v1, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripIds:\[I\s+'
+        r'if-eqz v1, :cond_\w+\s+'
+        r'array-length v1, v1\s+'
+        r'if-lt p1, v1, :cond_\w+',
+        trip_sel,
+    ), 'onItemSelect 点击双边界条件被削弱或反转'
+    assert 'PortableTripTracker;->clearTripListState(Ljava/lang/Object;)V' in my_trip
+    assert '.method public onTripChangeEvent(Lspi/jc1;)V' in my_trip
+    assert 'Lspi/ps5;->q(Ljava/lang/Object;)V' in my_trip and 'Lspi/ps5;->t(Ljava/lang/Object;)V' in my_trip
+
+    yk2 = (smali_root / 'smali_classes14/spi/yk2.smali').read_text(encoding='utf-8')
+    yk2_r0 = yk2.split('.method public final R0()V', 1)[1].split('.end method', 1)[0]
+    assert 'const/4 v3, 0x1' in yk2_r0 and 'invoke-virtual {v1, v2, v3}, Lcom/autosdk/common/storage/MapSharePreference;->d(' in yk2_r0
+    yk2_a = (smali_root / 'smali_classes14/spi/yk2$a.smali').read_text(encoding='utf-8')
+    assert 'PortableTripTracker;->onTripSwitchDisabled()V' in yk2_a
+
+    main_act = (smali_root / 'smali_classes15/com/byd/automap/activity/MainActivity.smali').read_text(encoding='utf-8')
+    assert 'PortableTripTracker;->onPowerDown()V' in main_act
+    assert 'PortableTripTracker;->onAppDestroy()V' in main_act
+
+    shutdown_rx = (smali_root / 'smali_classes2/com/byd/automap/receiver/ShutdownBroadcastReceiver.smali').read_text(encoding='utf-8')
+    assert 'PortableTripTracker;->onPowerDown()V' in shutdown_rx
+
+
 def verify(apk_arg: Path | str | None = None) -> dict:
     """对产出的精修 APK 与车机原始包执行端到端一致性与边界验证。"""
     ensure_assertions_enabled()
@@ -174,6 +369,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         preserved_checked, libraries = verify_entries(src_zf, dst_zf)
         road = dst_zf.read(ROAD_DEX)
         assert road == compile_road_lane(VERIFY_TMP / 'road_lane')
+        assert b'Lcom/autonavi/portable/PortableTripTracker;' in road
         assert record['added_dex'] == {'dex': ROAD_DEX, 'sha256': sha256_bytes(road)}
 
     # 3. 独立解码 Manifest 并验证权限、CATEGORY_HOME 移除及拼写修正
@@ -338,6 +534,9 @@ def verify(apk_arg: Path | str | None = None) -> dict:
     assert 'GradientDrawable;->setThickness(I)V' in speed_layout
     assert 'GradientDrawable;->setCornerRadius(F)V' in speed_layout
 
+    # 导航行程记录修复与巡航自动里程追踪门禁断言（共享辅助函数）
+    assert_trip_tracking_patches(patched_smali_root)
+
     result = {
         'apk_sha256': record['apk_sha256'],
         'input_sha256': INPUT_SHA256,
@@ -359,6 +558,7 @@ def verify(apk_arg: Path | str | None = None) -> dict:
         'local_state_forced_5_checked': True,
         'real_auth_state_log_checked': True,
         'cloud_lane_flag_force_checked': True,
+        'trip_tracking_and_cruise_checked': True,
     }
     (out_dir / 'verification.json').write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + '\n',
