@@ -1021,6 +1021,10 @@ class SmaliFixturesAndRealApkTest(unittest.TestCase):
         auto_app = (decoded_root / 'smali_classes15/com/byd/automap/application/AutoApplication.smali').read_text(encoding='utf-8')
         self.assertIn('invoke-direct {p0, v3}, Lcom/byd/automap/application/AutoApplication;->startTrackLeak(Z)V', auto_app)
 
+        # 复用 verify.py 共享语义断言核查正式导航行程修复与巡航自动追踪字节码
+        from verify import assert_trip_tracking_patches
+        assert_trip_tracking_patches(roundtrip_root)
+
     def test_portable_speed_layout_sync_and_anchor_guard(self) -> None:
         """验证 PortableSpeedLayout 同步更新字号与圆环/圆角自适应校准及防重复打补丁守卫。"""
         self.assertNotIn('PortableSpeedLayout$1', PORTABLE_SPEED_LAYOUT_SMALI)

@@ -21,7 +21,8 @@ def compile_road_lane(work: Path) -> bytes:
     dex.mkdir()
     run([JAVA_HOME / 'bin/javac', '-encoding', 'UTF-8', '-source', '8', '-target', '8',
          '-Xlint:-options', '-g:none', '-cp', ANDROID, '-d', classes,
-         src / 'LaneModel.java', src / 'LaneProjection.java', src / 'EmulatorReplay.java', src / 'RoadLaneView.java'])
+         src / 'LaneModel.java', src / 'LaneProjection.java', src / 'EmulatorReplay.java',
+         src / 'RoadLaneView.java', src / 'PortableTripTracker.java'])
     run([BT / 'd8', '--min-api', '24', '--lib', ANDROID, '--output', dex,
          *sorted(classes.rglob('*.class'))])
     return (dex / 'classes.dex').read_bytes()

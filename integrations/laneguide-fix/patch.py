@@ -50,6 +50,7 @@ TARGET_DEX_TO_DIR = {
     'classes5.dex': 'smali_classes5',
     'classes9.dex': 'smali_classes9',
     'classes10.dex': 'smali_classes10',
+    'classes14.dex': 'smali_classes14',
     'classes15.dex': 'smali_classes15',
     'classes16.dex': 'smali_classes16',
     'classes17.dex': 'smali_classes17',
@@ -58,19 +59,31 @@ TARGET_DEX_TO_DIR = {
 # 原始 DEX 中受控修改的 Smali 文件清单，独立引导视图单独编译
 EXPECTED_CHANGED_SMALI = (
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali',
+    'smali_classes10/com/autosdk/bussiness/location/instrument/LocationBaseInstrument.smali',
     'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali',
+    'smali_classes10/com/autosdk/bussiness/user/model/UserTrackModel.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali',
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali',
     'smali_classes10/com/autosdk/common/utils/DPIUtil.smali',
     road_lane.PRESENTER,
+    'smali_classes10/com/autosdk/drive/navi/presenter/NaviPresenter$y0.smali',
     road_lane.NAVIGATION,
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$c.smali',
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$e.smali',
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$g.smali',
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil.smali',
     road_lane.LISTENER,
     'smali_classes10/spi/h70.smali',
+    'smali_classes14/com/autosdk/user/presenter/mytrip/MyTripPresenter.smali',
+    'smali_classes14/spi/yk2$a.smali',
+    'smali_classes14/spi/yk2.smali',
+    'smali_classes15/com/byd/automap/activity/MainActivity.smali',
     'smali_classes15/com/byd/automap/application/AutoApplication.smali',
     'smali_classes16/com/autonavi/portable/LaneDefaults.smali',
     'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali',
     'smali_classes17/com/autonavi/portable/PortableSpeedLayout.smali',
+    'smali_classes2/com/byd/automap/receiver/ShutdownBroadcastReceiver.smali',
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo$c.smali',
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali',
     'smali_classes2/spi/pa3$b.smali',
@@ -4507,6 +4520,1561 @@ def _patch_auto_application(text: str) -> str:
     return replace_once(text, before, after, 'AutoApplication.startTrackLeak')
 
 
+def _patch_location_base_instrument(text: str) -> str:
+    """将真实定位回调接入 PortableTripTracker，驱动非导航巡航态自动记录行程。"""
+    before = """    iget v2, p1, Lcom/autonavi/gbl/pos/model/LocInfo;->isSimulate:I
+
+    const/4 v3, 0x1
+
+    if-ne v2, v3, :cond_1
+
+    return-void
+
+    :cond_1
+    iget-object v2, p1, Lcom/autonavi/gbl/pos/model/LocInfo;->matchInfo:Ljava/util/ArrayList;"""
+    after = """    iget v2, p1, Lcom/autonavi/gbl/pos/model/LocInfo;->isSimulate:I
+
+    const/4 v3, 0x1
+
+    if-ne v2, v3, :cond_1
+
+    return-void
+
+    :cond_1
+    invoke-static {p1}, Lcom/autonavi/portable/PortableTripTracker;->onLocInfo(Ljava/lang/Object;)V
+
+    iget-object v2, p1, Lcom/autonavi/gbl/pos/model/LocInfo;->matchInfo:Ljava/util/ArrayList;"""
+    return replace_once(text, before, after, 'LocationBaseInstrument.onLocInfoUpdate.trip')
+
+
+def _patch_navi_presenter(text: str) -> str:
+    """在车道引导隐藏补丁基础上，修复 NaviPresenter 构造重复启动、副驾回调竞态并按会话归属衔接巡航。"""
+    text = road_lane.patch_navigation(text)
+
+    # 1) 构造默认 isTripTrack=false，由 NaviPresenter$y0 读取开关后再决定是否开启，避免提前销毁误关闭
+    init_flag_before = """    iput-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    iput-boolean p1, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z"""
+    init_flag_after = """    iput-boolean p1, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    iput-boolean p1, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z"""
+    text = replace_once(text, init_flag_before, init_flag_after, 'NaviPresenter.init.isTripTrackDefault')
+
+    # 2) 移除构造函数内无视开关提前启动 startGpsTrack 的冗余逻辑，保留 trackFileName="" 初始化与 addObserver(p0)
+    init_start_before = """    const-string v5, "Constructor, LocationController.lastLocation={?}"
+
+    invoke-static {v4, v5, v3}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    new-instance v3, Ljava/lang/StringBuilder;
+
+    invoke-direct {v3}, Ljava/lang/StringBuilder;-><init>()V
+
+    invoke-static {}, Ljava/lang/System;->currentTimeMillis()J
+
+    move-result-wide v5
+
+    invoke-virtual {v3, v5, v6}, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
+
+    const-string v5, "_"
+
+    invoke-virtual {v3, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v3, v0}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+
+    const-string v5, "_devicecode"
+
+    invoke-virtual {v3, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v3}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v3
+
+    iput-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    iget-boolean v3, p0, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->isContinueTrip:Z
+
+    if-eqz v3, :cond_4
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;
+
+    move-result-object v3
+
+    invoke-virtual {v3}, Lcom/autosdk/bussiness/user/UserController;->getUserTrackModel()Lcom/autosdk/bussiness/user/model/UserTrackModel;
+
+    move-result-object v3
+
+    const/16 v5, 0x193
+
+    invoke-virtual {v3, v5}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->getIncompleteTrailIds(I)[I
+
+    move-result-object v3
+
+    new-instance v6, Ljava/lang/StringBuilder;
+
+    invoke-direct {v6}, Ljava/lang/StringBuilder;-><init>()V
+
+    const-string v7, "getTripData111\\uff1amMyTripIds.length==="
+
+    invoke-virtual {v6, v7}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    if-nez v3, :cond_3
+
+    const-string v7, "null"
+
+    goto :goto_2
+
+    :cond_3
+    array-length v7, v3
+
+    invoke-static {v7}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v7
+
+    :goto_2
+    invoke-virtual {v6, v7}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v6}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v6
+
+    new-array v7, p1, [Ljava/lang/Object;
+
+    invoke-static {v4, v6, v7}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    if-eqz v3, :cond_4
+
+    array-length v6, v3
+
+    if-eqz v6, :cond_4
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;
+
+    move-result-object v6
+
+    invoke-virtual {v6}, Lcom/autosdk/bussiness/user/UserController;->getUserTrackModel()Lcom/autosdk/bussiness/user/model/UserTrackModel;
+
+    move-result-object v6
+
+    array-length v7, v3
+
+    sub-int/2addr v7, v0
+
+    aget v0, v3, v7
+
+    invoke-virtual {v6, v5, v0}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->getBehaviorDataById(II)Ljava/lang/String;
+
+    move-result-object v0
+
+    const-class v3, Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-static {v0, v3}, Lspi/uc0;->h(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-virtual {v0}, Lcom/autosdk/bussiness/user/bean/UserTripBean;->getTrackFileName()Ljava/lang/String;
+
+    move-result-object v0
+
+    iput-object v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    new-instance v0, Ljava/lang/StringBuilder;
+
+    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+
+    const-string v3, "onCreate startGpsTrack trackFileName\\uff1a"
+
+    invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v0
+
+    new-array p1, p1, [Ljava/lang/Object;
+
+    invoke-static {v4, v0, p1}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    :cond_4
+    invoke-static {}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->getInstance()Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    move-result-object p1
+
+    invoke-virtual {p1, v1}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->registerIGpsInfoGetter(Lcom/autonavi/gbl/user/usertrack/observer/IGpsInfoGetter;)V
+
+    invoke-static {}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->getInstance()Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    move-result-object v3
+
+    iget-object p1, p0, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->mContext:Landroid/content/Context;
+
+    invoke-static {p1}, Lspi/c60;->C(Landroid/content/Context;)Ljava/lang/String;
+
+    move-result-object v4
+
+    iget-object v5, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    const-wide/16 v6, 0x3e8
+
+    invoke-direct {p0}, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->getFromPoiName()Ljava/lang/String;
+
+    move-result-object p1
+
+    invoke-static {p1, v2}, Lcom/autosdk/bussiness/common/POIFactory;->createPOI(Ljava/lang/String;Lcom/autosdk/bussiness/common/GeoPoint;)Lcom/autosdk/bussiness/common/POI;
+
+    move-result-object v8
+
+    invoke-virtual/range {v3 .. v8}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->startGpsTrack(Ljava/lang/String;Ljava/lang/String;JLcom/autosdk/bussiness/common/POI;)V
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;"""
+    init_start_after = """    const-string v5, "Constructor, LocationController.lastLocation={?}"
+
+    invoke-static {v4, v5, v3}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    const-string v3, ""
+
+    iput-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;"""
+    text = replace_once(text, init_start_before, init_start_after, 'NaviPresenter.init.removeDuplicateStartTrack')
+
+    # 3) 副驾拉取/回调/重启三处入口统一校验开关、实时设置、关闭态、文件名与当前会话归属
+    dep_req_before = """.method private synthetic lambda$obtainGpsTrackDepInfo$53()V
+    .locals 5
+
+    invoke-static {}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->getInstance()Lcom/autosdk/drive/navi/utils/UserTrackUtil;"""
+    dep_req_after = """.method private synthetic lambda$obtainGpsTrackDepInfo$53()V
+    .locals 5
+
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    if-eqz v0, :cond_skip_dep_req
+
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z
+
+    if-nez v0, :cond_skip_dep_req
+
+    iget-object v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    invoke-static {v0}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_skip_dep_req
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_skip_dep_req
+
+    invoke-static {}, Lcom/autonavi/portable/PortableTripTracker;->isTripTrackEnabled()Z
+
+    move-result v0
+
+    if-nez v0, :cond_allow_dep_req
+
+    :cond_skip_dep_req
+    return-void
+
+    :cond_allow_dep_req
+    invoke-static {}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->getInstance()Lcom/autosdk/drive/navi/utils/UserTrackUtil;"""
+    text = replace_once(text, dep_req_before, dep_req_after, 'NaviPresenter.obtainGpsTrackDepInfo.guard')
+
+    dep_restart_before = """.method private synthetic lambda$onGpsTrackDepInfo$39(Ljava/lang/String;)V
+    .locals 11
+
+    invoke-static {}, Lcom/autosdk/bussiness/manager/SDKManager;->getInstance()Lcom/autosdk/bussiness/manager/SDKManager;"""
+    dep_restart_after = """.method private synthetic lambda$onGpsTrackDepInfo$39(Ljava/lang/String;)V
+    .locals 11
+
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    if-eqz v0, :cond_skip_dep_restart
+
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z
+
+    if-nez v0, :cond_skip_dep_restart
+
+    iget-object v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    invoke-static {v0}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_skip_dep_restart
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_skip_dep_restart
+
+    invoke-static {}, Lcom/autonavi/portable/PortableTripTracker;->isTripTrackEnabled()Z
+
+    move-result v0
+
+    if-nez v0, :cond_allow_dep_restart
+
+    :cond_skip_dep_restart
+    return-void
+
+    :cond_allow_dep_restart
+    invoke-static {}, Lcom/autosdk/bussiness/manager/SDKManager;->getInstance()Lcom/autosdk/bussiness/manager/SDKManager;"""
+    text = replace_once(text, dep_restart_before, dep_restart_after, 'NaviPresenter.onGpsTrackDepInfo.restartGuard')
+
+    dep_restart_call_before = """    invoke-static {}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->getInstance()Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    move-result-object v1
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    const-wide/16 v4, 0x3e8
+
+    invoke-direct {p0}, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->getFromPoiName()Ljava/lang/String;
+
+    move-result-object v2
+
+    new-instance v6, Lcom/autosdk/bussiness/common/GeoPoint;
+
+    invoke-virtual {v0}, Landroid/location/Location;->getLongitude()D
+
+    move-result-wide v7
+
+    invoke-virtual {v0}, Landroid/location/Location;->getLatitude()D
+
+    move-result-wide v9
+
+    invoke-direct {v6, v7, v8, v9, v10}, Lcom/autosdk/bussiness/common/GeoPoint;-><init>(DD)V
+
+    invoke-static {v2, v6}, Lcom/autosdk/bussiness/common/POIFactory;->createPOI(Ljava/lang/String;Lcom/autosdk/bussiness/common/GeoPoint;)Lcom/autosdk/bussiness/common/POI;
+
+    move-result-object v6
+
+    move-object v2, p1
+
+    invoke-virtual/range {v1 .. v6}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->startGpsTrack(Ljava/lang/String;Ljava/lang/String;JLcom/autosdk/bussiness/common/POI;)V"""
+    dep_restart_call_after = """    move-object v1, p0
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    const-wide/16 v4, 0x3e8
+
+    invoke-direct {p0}, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->getFromPoiName()Ljava/lang/String;
+
+    move-result-object v2
+
+    new-instance v6, Lcom/autosdk/bussiness/common/GeoPoint;
+
+    invoke-virtual {v0}, Landroid/location/Location;->getLongitude()D
+
+    move-result-wide v7
+
+    invoke-virtual {v0}, Landroid/location/Location;->getLatitude()D
+
+    move-result-wide v9
+
+    invoke-direct {v6, v7, v8, v9, v10}, Lcom/autosdk/bussiness/common/GeoPoint;-><init>(DD)V
+
+    invoke-static {v2, v6}, Lcom/autosdk/bussiness/common/POIFactory;->createPOI(Ljava/lang/String;Lcom/autosdk/bussiness/common/GeoPoint;)Lcom/autosdk/bussiness/common/POI;
+
+    move-result-object v6
+
+    move-object v2, p1
+
+    invoke-static/range {v1 .. v6}, Lcom/autonavi/portable/PortableTripTracker;->restartNaviTrackIfAllowed(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;JLjava/lang/Object;)V"""
+    text = replace_once(text, dep_restart_call_before, dep_restart_call_after, 'NaviPresenter.onGpsTrackDepInfo.atomicRestart')
+
+    dep_cb_before = """.method public onGpsTrackDepInfo(ILjava/lang/String;Ljava/lang/String;Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;)V
+    .locals 4
+
+    if-nez p4, :cond_0
+
+    return-void
+
+    :cond_0
+    invoke-static {}, Lspi/j60;->a()Landroid/app/Application;"""
+    dep_cb_after = """.method public onGpsTrackDepInfo(ILjava/lang/String;Ljava/lang/String;Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;)V
+    .locals 4
+
+    if-nez p4, :cond_0
+
+    return-void
+
+    :cond_0
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    if-eqz v0, :cond_skip_dep_cb
+
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z
+
+    if-nez v0, :cond_skip_dep_cb
+
+    iget-object v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->trackFileName:Ljava/lang/String;
+
+    if-eqz v0, :cond_skip_dep_cb
+
+    invoke-virtual {v0, p3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_skip_dep_cb
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_skip_dep_cb
+
+    invoke-static {}, Lcom/autonavi/portable/PortableTripTracker;->isTripTrackEnabled()Z
+
+    move-result v0
+
+    if-nez v0, :cond_allow_dep_cb
+
+    :cond_skip_dep_cb
+    return-void
+
+    :cond_allow_dep_cb
+    invoke-static {}, Lspi/j60;->a()Landroid/app/Application;"""
+    text = replace_once(text, dep_cb_before, dep_cb_after, 'NaviPresenter.onGpsTrackDepInfo.ownerGuard')
+
+    # 4) onDestroy 改由 PortableTripTracker.onNaviDestroy(p0) 按会话归属释放引用并条件解绑定位提供器
+    destroy_before = """    invoke-static {}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->getInstance()Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    move-result-object v0
+
+    invoke-virtual {v0}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->unRegisterIGpsInfoGetter()V"""
+    destroy_after = """    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->onNaviDestroy(Ljava/lang/Object;)V"""
+    text = replace_once(text, destroy_before, destroy_after, 'NaviPresenter.onDestroy.onNaviDestroy')
+
+    # 5) onDestroyView 与 onNaviStop(0) 的 closeGpsTrack 纳入会话归属校验，再调用 onExitNavi(p0)
+    destroy_close_before = """    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    const/4 v2, 0x1
+
+    if-eqz v0, :cond_1
+
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z
+
+    if-nez v0, :cond_1"""
+    destroy_close_after = """    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    const/4 v2, 0x1
+
+    if-eqz v0, :cond_1
+
+    iget-boolean v0, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z
+
+    if-nez v0, :cond_1
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_1"""
+    text = replace_once(text, destroy_close_before, destroy_close_after, 'NaviPresenter.onDestroyView.closeOwnerGuard')
+
+    destroy_view_before = """    iget-object v0, p0, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->laneControl:Lcom/autosdk/drive/navi/presenter/LaneControl;
+
+    invoke-virtual {v0}, Lcom/autosdk/drive/navi/presenter/LaneControl;->i()V
+
+    return-void"""
+    destroy_view_after = """    iget-object v0, p0, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->laneControl:Lcom/autosdk/drive/navi/presenter/LaneControl;
+
+    invoke-virtual {v0}, Lcom/autosdk/drive/navi/presenter/LaneControl;->i()V
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->onExitNavi(Ljava/lang/Object;)V
+
+    return-void"""
+    text = replace_once(text, destroy_view_before, destroy_view_after, 'NaviPresenter.onDestroyView.onExitNavi')
+
+    stop_close_before = """    iget-boolean p3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    if-eqz p3, :cond_0
+
+    iget-boolean p3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z
+
+    if-nez p3, :cond_0"""
+    stop_close_after = """    iget-boolean p3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isTripTrack:Z
+
+    if-eqz p3, :cond_0
+
+    iget-boolean p3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->isInvolvedCloseGpsTrack:Z
+
+    if-nez p3, :cond_0
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->isActiveNaviOwner(Ljava/lang/Object;)Z
+
+    move-result p3
+
+    if-eqz p3, :cond_0"""
+    text = replace_once(text, stop_close_before, stop_close_after, 'NaviPresenter.onNaviStop.closeOwnerGuard')
+
+    navi_stop_before = """    :cond_0
+    iget-object p3, p0, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->laneControl:Lcom/autosdk/drive/navi/presenter/LaneControl;
+
+    invoke-virtual {p3}, Lcom/autosdk/drive/navi/presenter/LaneControl;->j()V
+
+    :cond_1"""
+    navi_stop_after = """    :cond_0
+    iget-object p3, p0, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->laneControl:Lcom/autosdk/drive/navi/presenter/LaneControl;
+
+    invoke-virtual {p3}, Lcom/autosdk/drive/navi/presenter/LaneControl;->j()V
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->onExitNavi(Ljava/lang/Object;)V
+
+    :cond_1"""
+    return replace_once(text, navi_stop_before, navi_stop_after, 'NaviPresenter.onNaviStop.onExitNavi')
+
+
+def _patch_navi_presenter_y0(text: str) -> str:
+    """导航启动前绑定会话并结算巡航，将 isTripTrack 默认值改为 true，且断点续接安全过滤巡航与损坏记录。"""
+    enter_before = """    invoke-virtual {v3}, Lcom/byd/sdk_model_lane/control/LaneRecorderController;->startDnpRecorder()V
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter$y0;->b:Lcom/autosdk/drive/navi/presenter/NaviPresenter;"""
+    enter_after = """    invoke-virtual {v3}, Lcom/byd/sdk_model_lane/control/LaneRecorderController;->startDnpRecorder()V
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter$y0;->b:Lcom/autosdk/drive/navi/presenter/NaviPresenter;
+
+    invoke-static {v3}, Lcom/autonavi/portable/PortableTripTracker;->onEnterNavi(Ljava/lang/Object;)V
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter$y0;->b:Lcom/autosdk/drive/navi/presenter/NaviPresenter;"""
+    text = replace_once(text, enter_before, enter_after, 'NaviPresenter$y0.onEnterNavi')
+
+    sp_before = """    sget-object v5, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->isTripTrack:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+
+    invoke-virtual {v4, v5, v0}, Lcom/autosdk/common/storage/MapSharePreference;->d(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)Z"""
+    sp_after = """    sget-object v5, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->isTripTrack:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+
+    invoke-virtual {v4, v5, v1}, Lcom/autosdk/common/storage/MapSharePreference;->d(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)Z"""
+    text = replace_once(text, sp_before, sp_after, 'NaviPresenter$y0.isTripTrackDefaultTrue')
+
+    continue_before = """    iget-boolean v3, v3, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->isContinueTrip:Z
+
+    if-eqz v3, :cond_e
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;
+
+    move-result-object v3
+
+    invoke-virtual {v3}, Lcom/autosdk/bussiness/user/UserController;->getUserTrackModel()Lcom/autosdk/bussiness/user/model/UserTrackModel;
+
+    move-result-object v3
+
+    const/16 v4, 0x193
+
+    invoke-virtual {v3, v4}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->getIncompleteTrailIds(I)[I
+
+    move-result-object v3
+
+    new-instance v5, Ljava/lang/StringBuilder;
+
+    invoke-direct {v5}, Ljava/lang/StringBuilder;-><init>()V
+
+    const-string v6, "getTripData111\\uff1amMyTripIds.length==="
+
+    invoke-virtual {v5, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    if-nez v3, :cond_d
+
+    const-string v6, "null"
+
+    goto :goto_6
+
+    :cond_d
+    array-length v6, v3
+
+    invoke-static {v6}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v6
+
+    :goto_6
+    invoke-virtual {v5, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v5}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v5
+
+    new-array v6, v0, [Ljava/lang/Object;
+
+    invoke-static {v2, v5, v6}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    if-eqz v3, :cond_e
+
+    array-length v5, v3
+
+    if-eqz v5, :cond_e
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;
+
+    move-result-object v5
+
+    invoke-virtual {v5}, Lcom/autosdk/bussiness/user/UserController;->getUserTrackModel()Lcom/autosdk/bussiness/user/model/UserTrackModel;
+
+    move-result-object v5
+
+    array-length v6, v3
+
+    sub-int/2addr v6, v1
+
+    aget v3, v3, v6
+
+    invoke-virtual {v5, v4, v3}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->getBehaviorDataById(II)Ljava/lang/String;
+
+    move-result-object v3
+
+    const-class v4, Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-static {v3, v4}, Lspi/uc0;->h(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;
+
+    move-result-object v3
+
+    check-cast v3, Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-virtual {v3}, Lcom/autosdk/bussiness/user/bean/UserTripBean;->getTrackFileName()Ljava/lang/String;
+
+    move-result-object v3
+
+    iget-object v4, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter$y0;->b:Lcom/autosdk/drive/navi/presenter/NaviPresenter;
+
+    invoke-static {v4, v3}, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->access$1002(Lcom/autosdk/drive/navi/presenter/NaviPresenter;Ljava/lang/String;)Ljava/lang/String;
+
+    new-instance v3, Ljava/lang/StringBuilder;
+
+    invoke-direct {v3}, Ljava/lang/StringBuilder;-><init>()V
+
+    const-string v4, "onCreate startGpsTrack trackFileName\\uff1a"
+
+    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    iget-object v4, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter$y0;->b:Lcom/autosdk/drive/navi/presenter/NaviPresenter;
+
+    invoke-static {v4}, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->access$1000(Lcom/autosdk/drive/navi/presenter/NaviPresenter;)Ljava/lang/String;
+
+    move-result-object v4
+
+    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v3}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v3
+
+    new-array v4, v0, [Ljava/lang/Object;
+
+    invoke-static {v2, v3, v4}, Lcom/autosdk/bussiness/common/utils/Logger;->e(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    :cond_e"""
+    continue_after = """    iget-boolean v3, v3, Lcom/autosdk/drive/navi/presenter/BaseNaviPresenter;->isContinueTrip:Z
+
+    if-eqz v3, :cond_e
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/presenter/NaviPresenter$y0;->b:Lcom/autosdk/drive/navi/presenter/NaviPresenter;
+
+    invoke-static {v3}, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->access$1000(Lcom/autosdk/drive/navi/presenter/NaviPresenter;)Ljava/lang/String;
+
+    move-result-object v4
+
+    invoke-static {v4}, Lcom/autonavi/portable/PortableTripTracker;->resolveContinueTrackFile(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v4
+
+    invoke-static {v3, v4}, Lcom/autosdk/drive/navi/presenter/NaviPresenter;->access$1002(Lcom/autosdk/drive/navi/presenter/NaviPresenter;Ljava/lang/String;)Ljava/lang/String;
+
+    :cond_e"""
+    return replace_once(text, continue_before, continue_after, 'NaviPresenter$y0.safeContinueTrackFile')
+
+
+def _patch_user_track_model(text: str) -> str:
+    """在底层 UserTrackModel 统一做观察者原子去重，并为 iGpsInfoGetter 补齐 volatile 跨线程可见性。"""
+    getter_before = """.field private iGpsInfoGetter:Lcom/autonavi/gbl/user/usertrack/observer/IGpsInfoGetter;"""
+    getter_after = """.field private volatile iGpsInfoGetter:Lcom/autonavi/gbl/user/usertrack/observer/IGpsInfoGetter;"""
+    text = replace_once(text, getter_before, getter_after, 'UserTrackModel.iGpsInfoGetter.volatile')
+
+    before = """.method public addObserver(Lcom/autonavi/gbl/user/usertrack/observer/IUserTrackObserver;)V
+    .locals 1
+
+    if-eqz p1, :cond_0
+
+    iget-object v0, p0, Lcom/autosdk/bussiness/user/model/UserTrackModel;->observers:Ljava/util/List;
+
+    invoke-interface {v0, p1}, Ljava/util/List;->add(Ljava/lang/Object;)Z
+
+    :cond_0
+    return-void
+.end method"""
+    after = """.method public declared-synchronized addObserver(Lcom/autonavi/gbl/user/usertrack/observer/IUserTrackObserver;)V
+    .locals 2
+
+    monitor-enter p0
+
+    if-eqz p1, :cond_0
+
+    :try_start_0
+    iget-object v0, p0, Lcom/autosdk/bussiness/user/model/UserTrackModel;->observers:Ljava/util/List;
+
+    invoke-interface {v0, p1}, Ljava/util/List;->contains(Ljava/lang/Object;)Z
+
+    move-result v1
+
+    if-nez v1, :cond_0
+
+    invoke-interface {v0, p1}, Ljava/util/List;->add(Ljava/lang/Object;)Z
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    :cond_0
+    monitor-exit p0
+
+    return-void
+
+    :catchall_0
+    move-exception p1
+
+    monitor-exit p0
+
+    throw p1
+.end method"""
+    return replace_once(text, before, after, 'UserTrackModel.addObserver.dedup')
+
+
+def _patch_user_track_util(text: str) -> str:
+    """修复平均速度除零、巡航写删前归属守卫、不写空壳、同步持久化基础里程快照并精确回传关闭结果。"""
+    close_guard_before = """    invoke-static {v10, v7, v9}, Lcom/autosdk/bussiness/common/utils/Logger;->d(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    if-nez v4, :cond_0
+
+    new-array v1, v8, [Ljava/lang/Object;
+
+    const-string v2, "onCloseGpsTrack\\uff1agpsTrackDepthInfo is no so return !\""""
+    close_guard_after = """    invoke-static {v10, v7, v9}, Lcom/autosdk/bussiness/common/utils/Logger;->d(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    invoke-static {v3}, Lcom/autonavi/portable/PortableTripTracker;->shouldProcessCruiseClose(Ljava/lang/String;)Z
+
+    move-result v7
+
+    if-nez v7, :cond_allow_close
+
+    return-void
+
+    :cond_allow_close
+    if-nez v4, :cond_0
+
+    invoke-static {v3, v1, v8}, Lcom/autonavi/portable/PortableTripTracker;->onCruiseCloseCallback(Ljava/lang/String;IZ)V
+
+    new-array v1, v8, [Ljava/lang/Object;
+
+    const-string v2, "onCloseGpsTrack\\uff1agpsTrackDepthInfo is no so return !\""""
+    text = replace_once(text, close_guard_before, close_guard_after, 'UserTrackUtil.onCloseGpsTrack.ownerGuardAndNullDepthCb')
+
+    null_model_before = """    if-nez v7, :cond_1
+
+    new-array v1, v8, [Ljava/lang/Object;
+
+    const-string v2, "onCloseGpsTrack\\uff1auserTrackModel is no so return !\""""
+    null_model_after = """    if-nez v7, :cond_1
+
+    invoke-static {v3, v1, v8}, Lcom/autonavi/portable/PortableTripTracker;->onCruiseCloseCallback(Ljava/lang/String;IZ)V
+
+    new-array v1, v8, [Ljava/lang/Object;
+
+    const-string v2, "onCloseGpsTrack\\uff1auserTrackModel is no so return !\""""
+    text = replace_once(text, null_model_before, null_model_after, 'UserTrackUtil.onCloseGpsTrack.nullModelCb')
+
+    fail_status_before = """    if-ne v1, v9, :cond_2
+
+    invoke-virtual {v7, v12, v3, v13}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->delBehaviorData(ILjava/lang/String;I)I
+
+    new-instance v1, Ljava/lang/StringBuilder;
+
+    invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
+
+    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-static {v1}, Lcom/autosdk/bussiness/common/utils/FileUtils;->deleteFile(Ljava/lang/String;)Z
+
+    return-void
+
+    :cond_2"""
+    fail_status_after = """    if-ne v1, v9, :cond_2
+
+    invoke-static {v7, v2, v3, v9}, Lcom/autonavi/portable/PortableTripTracker;->cleanupRejectedTrack(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;I)V
+
+    return-void
+
+    :cond_2"""
+    text = replace_once(text, fail_status_before, fail_status_after, 'UserTrackUtil.onCloseGpsTrack.failStatusCleanup')
+
+    short_dist_before = """    if-gez v1, :cond_3
+
+    invoke-virtual {v7, v12, v3, v13}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->delBehaviorData(ILjava/lang/String;I)I
+
+    new-instance v1, Ljava/lang/StringBuilder;
+
+    invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
+
+    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-static {v1}, Lcom/autosdk/bussiness/common/utils/FileUtils;->deleteFile(Ljava/lang/String;)Z
+
+    return-void
+
+    :cond_3"""
+    short_dist_after = """    if-gez v1, :cond_3
+
+    invoke-static {v7, v2, v3, v8}, Lcom/autonavi/portable/PortableTripTracker;->cleanupRejectedTrack(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;I)V
+
+    return-void
+
+    :cond_3"""
+    text = replace_once(text, short_dist_before, short_dist_after, 'UserTrackUtil.onCloseGpsTrack.shortDistCleanup')
+
+    sanitize_before = """    :cond_3
+    iget-object v1, v4, Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;->trackPoints:Ljava/util/ArrayList;"""
+    sanitize_after = """    :cond_3
+    invoke-static {v4}, Lcom/autonavi/portable/PortableTripTracker;->sanitizeDepthInfo(Ljava/lang/Object;)V
+
+    iget-object v1, v4, Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;->trackPoints:Ljava/util/ArrayList;"""
+    text = replace_once(text, sanitize_before, sanitize_after, 'UserTrackUtil.onCloseGpsTrack.sanitizeDepthInfo')
+
+    empty_pts_before = """    const-string v4, "onCloseGpsTrack\\uff1atrackPoints.isEmpty ! "
+
+    invoke-static {v10, v4, v1}, Lcom/autosdk/bussiness/common/utils/Logger;->d(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    invoke-virtual {v7, v12, v3, v13}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->delBehaviorData(ILjava/lang/String;I)I
+
+    new-instance v1, Ljava/lang/StringBuilder;
+
+    invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
+
+    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-static {v1}, Lcom/autosdk/bussiness/common/utils/FileUtils;->deleteFile(Ljava/lang/String;)Z
+
+    return-void
+
+    :cond_4"""
+    empty_pts_after = """    const-string v4, "onCloseGpsTrack\\uff1atrackPoints.isEmpty ! "
+
+    invoke-static {v10, v4, v1}, Lcom/autosdk/bussiness/common/utils/Logger;->d(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    invoke-static {v7, v2, v3, v8}, Lcom/autonavi/portable/PortableTripTracker;->cleanupRejectedTrack(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;I)V
+
+    return-void
+
+    :cond_4"""
+    text = replace_once(text, empty_pts_before, empty_pts_after, 'UserTrackUtil.onCloseGpsTrack.emptyPointsCleanup')
+
+    avg_before = """    new-instance v11, Ljava/math/BigDecimal;
+
+    div-float/2addr v9, v2
+
+    float-to-double v14, v9
+
+    invoke-direct {v11, v14, v15}, Ljava/math/BigDecimal;-><init>(D)V
+
+    const/4 v2, 0x2
+
+    const/4 v9, 0x4
+
+    invoke-virtual {v11, v2, v9}, Ljava/math/BigDecimal;->setScale(II)Ljava/math/BigDecimal;
+
+    move-result-object v2
+
+    invoke-virtual {v2}, Ljava/math/BigDecimal;->floatValue()F
+
+    move-result v2"""
+    avg_after = """    iget-wide v11, v4, Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;->distance:J
+
+    iget-wide v14, v4, Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;->duration:J
+
+    invoke-static {v11, v12, v14, v15}, Lcom/autonavi/portable/PortableTripTracker;->safeAverageSpeed(JJ)F
+
+    move-result v2"""
+    text = replace_once(text, avg_before, avg_after, 'UserTrackUtil.safeAverageSpeed')
+
+    snapshot_before = """    :goto_0
+    new-instance v2, Lcom/autosdk/bussiness/common/GeoPoint;"""
+    snapshot_after = """    :goto_0
+    invoke-static {v7, v3, v1}, Lcom/autonavi/portable/PortableTripTracker;->persistBasicTripSnapshot(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V
+
+    new-instance v2, Lcom/autosdk/bussiness/common/GeoPoint;"""
+    text = replace_once(text, snapshot_before, snapshot_after, 'UserTrackUtil.onCloseGpsTrack.persistBasicSnapshot')
+
+    dep_recover_before = """.method public onGpsTrackDepInfo(ILjava/lang/String;Ljava/lang/String;Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;)V
+    .locals 0
+
+    return-void
+.end method"""
+    dep_recover_after = """.method public onGpsTrackDepInfo(ILjava/lang/String;Ljava/lang/String;Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;)V
+    .locals 1
+
+    invoke-static {p3}, Lcom/autonavi/portable/PortableTripTracker;->shouldSettleRecoveredCruise(Ljava/lang/String;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_0
+
+    invoke-virtual {p0, p1, p2, p3, p4}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->onCloseGpsTrack(ILjava/lang/String;Ljava/lang/String;Lcom/autonavi/gbl/user/usertrack/model/GpsTrackDepthInfo;)V
+
+    :cond_0
+    return-void
+.end method"""
+    text = replace_once(text, dep_recover_before, dep_recover_after, 'UserTrackUtil.onGpsTrackDepInfo.recoverCruise')
+
+    start_before = """    const/4 p2, -0x1
+
+    if-ne p1, p2, :cond_0
+
+    return-void
+
+    :cond_0
+    const/4 p2, 0x1"""
+    start_after = """    const/4 p2, -0x1
+
+    if-ne p1, p2, :cond_0
+
+    invoke-static {p3}, Lcom/autonavi/portable/PortableTripTracker;->onCruiseStartFailed(Ljava/lang/String;)V
+
+    return-void
+
+    :cond_0
+    invoke-static {p3}, Lcom/autonavi/portable/PortableTripTracker;->isCruiseTrackFile(Ljava/lang/String;)Z
+
+    move-result p2
+
+    if-eqz p2, :cond_not_cruise_start
+
+    return-void
+
+    :cond_not_cruise_start
+    const/4 p2, 0x1"""
+    return replace_once(text, start_before, start_after, 'UserTrackUtil.onStartGpsTrack.cruiseGuard')
+
+
+def _patch_user_track_util_c(text: str) -> str:
+    """将逆地理最终写库纳入 CRUISE_SETTLE_LOCK 一致性保护，落库成功（ret==0）后发送本地 trip_change 事件并按类型决定是否重置导航计数。"""
+    before = """    const/16 v3, 0x193
+
+    const/4 v4, 0x1
+
+    invoke-virtual {v0, v3, v1, v2, v4}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->setBehaviorData(ILjava/lang/String;Ljava/lang/String;I)I
+
+    invoke-static {p1}, Lspi/ea0;->A(I)V
+
+    return-void"""
+    after = """    invoke-static {v0, v1, v2}, Lcom/autonavi/portable/PortableTripTracker;->commitFinalTripRecord(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)I
+
+    move-result v0
+
+    if-nez v0, :cond_skip_notify
+
+    invoke-static {v1}, Lcom/autonavi/portable/PortableTripTracker;->isCruiseTrackFile(Ljava/lang/String;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_emit_trip_change
+
+    invoke-static {p1}, Lspi/ea0;->A(I)V
+
+    :cond_emit_trip_change
+    invoke-static {}, Lspi/ps5;->c()Lspi/ps5;
+
+    move-result-object v0
+
+    new-instance v1, Lspi/jc1;
+
+    const-string v2, "trip_change"
+
+    const-string v3, "local"
+
+    invoke-direct {v1, v2, v3}, Lspi/jc1;-><init>(Ljava/lang/String;Ljava/lang/String;)V
+
+    invoke-virtual {v0, v1}, Lspi/ps5;->l(Ljava/lang/Object;)V
+
+    :cond_skip_notify
+    return-void"""
+    return replace_once(text, before, after, 'UserTrackUtil$c.notifyTripChange')
+
+
+def _patch_user_track_util_g(text: str) -> str:
+    """巡航起点隔离导航 mStartPoi 直接逆地理命名，并修复正式导航 mStartPoi 为空导致 NPE 丢弃行程。"""
+    before = """    if-eqz v1, :cond_2
+
+    const/4 v1, 0x1
+
+    new-array v1, v1, [Ljava/lang/Object;
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/utils/UserTrackUtil$g;->d:Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    invoke-static {v3}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->access$300(Lcom/autosdk/drive/navi/utils/UserTrackUtil;)Lcom/autosdk/bussiness/common/POI;
+
+    move-result-object v3
+
+    invoke-virtual {v3}, Lcom/autosdk/bussiness/common/POI;->getName()Ljava/lang/String;
+
+    move-result-object v3
+
+    aput-object v3, v1, v0
+
+    const-string v3, "startPoiName :{?}"
+
+    invoke-static {v2, v3, v1}, Lcom/autosdk/bussiness/common/utils/Logger;->d(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    after = """    if-eqz v1, :cond_2
+
+    iget-object v1, p0, Lcom/autosdk/drive/navi/utils/UserTrackUtil$g;->b:Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/user/bean/UserTripBean;->getTrackFileName()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-static {v1}, Lcom/autonavi/portable/PortableTripTracker;->isCruiseTrackFile(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_navi_start_poi
+
+    const/4 v1, 0x0
+
+    invoke-static {p1, v1}, Lspi/zn0;->y(Lcom/autonavi/gbl/search/model/SearchNearestResult;Lcom/autosdk/bussiness/common/POI;)Ljava/lang/String;
+
+    move-result-object p1
+
+    goto/16 :goto_1
+
+    :cond_navi_start_poi
+    const/4 v1, 0x1
+
+    new-array v1, v1, [Ljava/lang/Object;
+
+    iget-object v3, p0, Lcom/autosdk/drive/navi/utils/UserTrackUtil$g;->d:Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    invoke-static {v3}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->access$300(Lcom/autosdk/drive/navi/utils/UserTrackUtil;)Lcom/autosdk/bussiness/common/POI;
+
+    move-result-object v3
+
+    if-eqz v3, :cond_null_start_poi
+
+    invoke-virtual {v3}, Lcom/autosdk/bussiness/common/POI;->getName()Ljava/lang/String;
+
+    move-result-object v3
+
+    goto :cond_log_start_poi
+
+    :cond_null_start_poi
+    const/4 v3, 0x0
+
+    :cond_log_start_poi
+    aput-object v3, v1, v0
+
+    const-string v3, "startPoiName :{?}"
+
+    invoke-static {v2, v3, v1}, Lcom/autosdk/bussiness/common/utils/Logger;->d(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V"""
+    return replace_once(text, before, after, 'UserTrackUtil$g.nullSafeAndCruiseStartPoi')
+
+
+def _patch_user_track_util_e(text: str) -> str:
+    """巡航终点隔离导航 mEndPoi 直接逆地理命名，并修复正式导航 mIsArriveDestination 拆箱 NPE。"""
+    before = """    if-eqz v1, :cond_1
+
+    iget-object v1, p0, Lcom/autosdk/drive/navi/utils/UserTrackUtil$e;->c:Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    invoke-static {v1}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->access$100(Lcom/autosdk/drive/navi/utils/UserTrackUtil;)Ljava/lang/Boolean;
+
+    move-result-object v1
+
+    invoke-virtual {v1}, Ljava/lang/Boolean;->booleanValue()Z
+
+    move-result v1"""
+    after = """    if-eqz v1, :cond_1
+
+    iget-object v1, p0, Lcom/autosdk/drive/navi/utils/UserTrackUtil$e;->b:Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/user/bean/UserTripBean;->getTrackFileName()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-static {v1}, Lcom/autonavi/portable/PortableTripTracker;->isCruiseTrackFile(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_navi_end_poi
+
+    const/4 v1, 0x0
+
+    invoke-static {p1, v1}, Lspi/zn0;->y(Lcom/autonavi/gbl/search/model/SearchNearestResult;Lcom/autosdk/bussiness/common/POI;)Ljava/lang/String;
+
+    move-result-object p1
+
+    goto :goto_0
+
+    :cond_navi_end_poi
+    iget-object v1, p0, Lcom/autosdk/drive/navi/utils/UserTrackUtil$e;->c:Lcom/autosdk/drive/navi/utils/UserTrackUtil;
+
+    invoke-static {v1}, Lcom/autosdk/drive/navi/utils/UserTrackUtil;->access$100(Lcom/autosdk/drive/navi/utils/UserTrackUtil;)Ljava/lang/Boolean;
+
+    move-result-object v1
+
+    if-eqz v1, :cond_0
+
+    invoke-virtual {v1}, Ljava/lang/Boolean;->booleanValue()Z
+
+    move-result v1"""
+    return replace_once(text, before, after, 'UserTrackUtil$e.nullSafeAndCruiseEndPoi')
+
+
+def _patch_trip_setting_view(text: str) -> str:
+    """将“自动记录行程”设置页读取 SP 开关时的默认值改为 true，与实际默认开启行为一致。"""
+    before = """    sget-object v2, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->isTripTrack:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+
+    invoke-virtual {v1, v2, v0}, Lcom/autosdk/common/storage/MapSharePreference;->d(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)Z"""
+    after = """    sget-object v2, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->isTripTrack:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+
+    const/4 v3, 0x1
+
+    invoke-virtual {v1, v2, v3}, Lcom/autosdk/common/storage/MapSharePreference;->d(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)Z"""
+    return replace_once(text, before, after, 'spi/yk2.R0.isTripTrackDefaultTrue')
+
+
+def _patch_trip_setting_disable_cb(text: str) -> str:
+    """用户确认关闭“自动记录行程”开关时，立即结算并停止当前进行中的巡航记录。"""
+    before = """    sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->isTripTrack:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+
+    invoke-virtual {p1, v1, v0}, Lcom/autosdk/common/storage/MapSharePreference;->j(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)V
+
+    invoke-static {}, Lcom/autosdk/bussiness/track/MapTrackUtil;->getInstance()Lcom/autosdk/bussiness/track/MapTrackUtil;"""
+    after = """    sget-object v1, Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;->isTripTrack:Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;
+
+    invoke-virtual {p1, v1, v0}, Lcom/autosdk/common/storage/MapSharePreference;->j(Lcom/autosdk/common/storage/MapSharePreference$SharePreferenceKeyEnum;Z)V
+
+    invoke-static {}, Lcom/autonavi/portable/PortableTripTracker;->onTripSwitchDisabled()V
+
+    invoke-static {}, Lcom/autosdk/bussiness/track/MapTrackUtil;->getInstance()Lcom/autosdk/bussiness/track/MapTrackUtil;"""
+    return replace_once(text, before, after, 'spi/yk2$a.onTripSwitchDisabled')
+
+
+def _patch_my_trip_presenter(text: str) -> str:
+    """让出行记录列表页响应本地 trip_change 事件，并在 IO 线程构造快照、主线程统一发布与边界防护。"""
+    io_load_before = """.method private synthetic lambda$getTripData$0(Lspi/e34;)V
+    .locals 7
+    .annotation system Ldalvik/annotation/Throws;
+        value = {
+            Ljava/lang/Exception;
+        }
+    .end annotation
+
+    new-instance v0, Ljava/util/ArrayList;
+
+    invoke-direct {v0}, Ljava/util/ArrayList;-><init>()V
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;
+
+    move-result-object v1
+
+    invoke-virtual {v1}, Lcom/autosdk/bussiness/user/UserController;->getUserTrackModel()Lcom/autosdk/bussiness/user/model/UserTrackModel;
+
+    move-result-object v1
+
+    const/16 v2, 0x193
+
+    invoke-virtual {v1, v2}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->getBehaviorDataIds(I)[I
+
+    move-result-object v1
+
+    iput-object v1, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripIds:[I
+
+    sget-object v1, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->TAG:Ljava/lang/String;
+
+    new-instance v3, Ljava/lang/StringBuilder;
+
+    invoke-direct {v3}, Ljava/lang/StringBuilder;-><init>()V
+
+    const-string v4, "getTripData\\uff1amMyTripIds.length==="
+
+    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    iget-object v4, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripIds:[I
+
+    if-nez v4, :cond_0
+
+    const-string v4, "null"
+
+    goto :goto_0
+
+    :cond_0
+    array-length v4, v4
+
+    invoke-static {v4}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v4
+
+    :goto_0
+    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v3}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v3
+
+    const/4 v4, 0x0
+
+    new-array v5, v4, [Ljava/lang/Object;
+
+    invoke-static {v1, v3, v5}, Lcom/autosdk/bussiness/common/utils/Logger;->d(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V
+
+    iget-object v1, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripIds:[I
+
+    if-eqz v1, :cond_4
+
+    array-length v3, v1
+
+    if-nez v3, :cond_1
+
+    goto :goto_2
+
+    :cond_1
+    array-length v3, v1
+
+    :goto_1
+    if-ge v4, v3, :cond_2
+
+    aget v5, v1, v4
+
+    invoke-static {}, Lcom/autosdk/bussiness/user/UserController;->getInstance()Lcom/autosdk/bussiness/user/UserController;
+
+    move-result-object v6
+
+    invoke-virtual {v6}, Lcom/autosdk/bussiness/user/UserController;->getUserTrackModel()Lcom/autosdk/bussiness/user/model/UserTrackModel;
+
+    move-result-object v6
+
+    invoke-virtual {v6, v2, v5}, Lcom/autosdk/bussiness/user/model/UserTrackModel;->getBehaviorDataById(II)Ljava/lang/String;
+
+    move-result-object v5
+
+    const-class v6, Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-static {v5, v6}, Lspi/uc0;->h(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;
+
+    move-result-object v5
+
+    check-cast v5, Lcom/autosdk/bussiness/user/bean/UserTripBean;
+
+    invoke-interface {v0, v5}, Ljava/util/List;->add(Ljava/lang/Object;)Z
+
+    add-int/lit8 v4, v4, 0x1
+
+    goto :goto_1
+
+    :cond_2
+    invoke-interface {p1}, Lspi/e34;->isDisposed()Z
+
+    move-result v1
+
+    if-nez v1, :cond_3
+
+    invoke-interface {p1, v0}, Lspi/u24;->onNext(Ljava/lang/Object;)V
+
+    invoke-interface {p1}, Lspi/u24;->onComplete()V
+
+    :cond_3
+    return-void
+
+    :cond_4
+    :goto_2
+    invoke-interface {p1}, Lspi/e34;->isDisposed()Z
+
+    move-result v1
+
+    if-nez v1, :cond_5
+
+    invoke-interface {p1, v0}, Lspi/u24;->onNext(Ljava/lang/Object;)V
+
+    invoke-interface {p1}, Lspi/u24;->onComplete()V
+
+    :cond_5
+    return-void
+.end method"""
+    io_load_after = """.method private synthetic lambda$getTripData$0(Lspi/e34;)V
+    .locals 2
+    .annotation system Ldalvik/annotation/Throws;
+        value = {
+            Ljava/lang/Exception;
+        }
+    .end annotation
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->loadTripListSnapshot(Ljava/lang/Object;)Ljava/util/List;
+
+    move-result-object v0
+
+    invoke-interface {p1}, Lspi/e34;->isDisposed()Z
+
+    move-result v1
+
+    if-nez v1, :cond_0
+
+    invoke-interface {p1, v0}, Lspi/u24;->onNext(Ljava/lang/Object;)V
+
+    invoke-interface {p1}, Lspi/u24;->onComplete()V
+
+    :cond_0
+    return-void
+.end method"""
+    text = replace_once(text, io_load_before, io_load_after, 'MyTripPresenter.getTripData.snapshotLoad')
+
+    main_publish_before = """.method private synthetic lambda$getTripData$1(Ljava/util/List;)V
+    .locals 3
+    .annotation system Ldalvik/annotation/Throws;
+        value = {
+            Ljava/lang/Exception;
+        }
+    .end annotation
+
+    sget-object v0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->TAG:Ljava/lang/String;"""
+    main_publish_after = """.method private synthetic lambda$getTripData$1(Ljava/util/List;)V
+    .locals 3
+    .annotation system Ldalvik/annotation/Throws;
+        value = {
+            Ljava/lang/Exception;
+        }
+    .end annotation
+
+    invoke-static {p0, p1}, Lcom/autonavi/portable/PortableTripTracker;->acceptTripListSnapshot(Ljava/lang/Object;Ljava/util/List;)[I
+
+    move-result-object v0
+
+    if-nez v0, :cond_accept_snap
+
+    return-void
+
+    :cond_accept_snap
+    iput-object v0, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripIds:[I
+
+    sget-object v0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->TAG:Ljava/lang/String;"""
+    text = replace_once(text, main_publish_before, main_publish_after, 'MyTripPresenter.getTripData.atomicMainPublish')
+
+    select_guard_before = """    if-ltz p1, :cond_4
+
+    iget-object v1, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripItems:Ljava/util/ArrayList;
+
+    invoke-virtual {v1}, Ljava/util/ArrayList;->size()I
+
+    move-result v1
+
+    if-lt p1, v1, :cond_0
+
+    goto/16 :goto_1
+
+    :cond_0"""
+    select_guard_after = """    if-ltz p1, :cond_4
+
+    iget-object v1, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripItems:Ljava/util/ArrayList;
+
+    invoke-virtual {v1}, Ljava/util/ArrayList;->size()I
+
+    move-result v1
+
+    if-ge p1, v1, :cond_4
+
+    iget-object v1, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->mMyTripIds:[I
+
+    if-eqz v1, :cond_4
+
+    array-length v1, v1
+
+    if-lt p1, v1, :cond_0
+
+    goto/16 :goto_1
+
+    :cond_0"""
+    text = replace_once(text, select_guard_before, select_guard_after, 'MyTripPresenter.onItemSelect.idsBoundsGuard')
+
+    create_before = """    invoke-virtual {v0, v1}, Lcom/autosdk/bussiness/user/model/SyncSdkModel;->addObserver(Lcom/autonavi/gbl/user/syncsdk/observer/ISyncSDKServiceObserver;)V
+
+    return-void"""
+    create_after = """    invoke-virtual {v0, v1}, Lcom/autosdk/bussiness/user/model/SyncSdkModel;->addObserver(Lcom/autonavi/gbl/user/syncsdk/observer/ISyncSDKServiceObserver;)V
+
+    invoke-static {}, Lspi/ps5;->c()Lspi/ps5;
+
+    move-result-object v0
+
+    invoke-virtual {v0, p0}, Lspi/ps5;->j(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_eb_reg
+
+    invoke-static {}, Lspi/ps5;->c()Lspi/ps5;
+
+    move-result-object v0
+
+    invoke-virtual {v0, p0}, Lspi/ps5;->q(Ljava/lang/Object;)V
+
+    :cond_eb_reg
+    return-void"""
+    text = replace_once(text, create_before, create_after, 'MyTripPresenter.onCreate.registerEventBus')
+
+    destroy_before = """    invoke-virtual {v0, v1}, Lcom/autosdk/bussiness/user/model/SyncSdkModel;->removeObserver(Lcom/autonavi/gbl/user/syncsdk/observer/ISyncSDKServiceObserver;)V
+
+    iget-object v0, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->compositeDisposable:Lspi/r34;"""
+    destroy_after = """    invoke-virtual {v0, v1}, Lcom/autosdk/bussiness/user/model/SyncSdkModel;->removeObserver(Lcom/autonavi/gbl/user/syncsdk/observer/ISyncSDKServiceObserver;)V
+
+    invoke-static {p0}, Lcom/autonavi/portable/PortableTripTracker;->clearTripListState(Ljava/lang/Object;)V
+
+    invoke-static {}, Lspi/ps5;->c()Lspi/ps5;
+
+    move-result-object v0
+
+    invoke-virtual {v0, p0}, Lspi/ps5;->j(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_eb_unreg
+
+    invoke-static {}, Lspi/ps5;->c()Lspi/ps5;
+
+    move-result-object v0
+
+    invoke-virtual {v0, p0}, Lspi/ps5;->t(Ljava/lang/Object;)V
+
+    :cond_eb_unreg
+    iget-object v0, p0, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->compositeDisposable:Lspi/r34;"""
+    text = replace_once(text, destroy_before, destroy_after, 'MyTripPresenter.onDestroyView.unregisterEventBus')
+
+    handler_anchor = """.method public onStartGpsTrack(ILjava/lang/String;Ljava/lang/String;)V
+    .locals 0
+
+    return-void
+.end method"""
+    handler_added = handler_anchor + """
+
+.method public onTripChangeEvent(Lspi/jc1;)V
+    .locals 2
+    .annotation runtime Lspi/ys5;
+        threadMode = .enum Lorg/greenrobot/eventbus/ThreadMode;->MAIN:Lorg/greenrobot/eventbus/ThreadMode;
+    .end annotation
+
+    if-eqz p1, :cond_0
+
+    const-string v0, "trip_change"
+
+    invoke-virtual {p1}, Lspi/jc1;->b()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_0
+
+    const-string v0, "local"
+
+    invoke-virtual {p1}, Lspi/jc1;->a()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_0
+
+    iget-object v0, p0, Lspi/cd1;->mMvpView:Lspi/fd1;
+
+    if-eqz v0, :cond_0
+
+    invoke-virtual {p0}, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->getTripData()V
+
+    invoke-virtual {p0}, Lcom/autosdk/user/presenter/mytrip/MyTripPresenter;->getTotalDistance()V
+
+    :cond_0
+    return-void
+.end method"""
+    return replace_once(text, handler_anchor, handler_added, 'MyTripPresenter.onTripChangeEvent')
+
+
+def _patch_shutdown_receiver(text: str) -> str:
+    """在系统关机与快速关机（killProcess）广播入口立即结算当前巡航行程。"""
+    before = """    if-eqz v0, :cond_3
+
+    const-string v0, "from_quickboot"
+
+    const/4 v1, 0x0
+
+    invoke-virtual {p2, v0, v1}, Landroid/content/Intent;->getBooleanExtra(Ljava/lang/String;Z)Z"""
+    after = """    if-eqz v0, :cond_3
+
+    invoke-static {}, Lcom/autonavi/portable/PortableTripTracker;->onPowerDown()V
+
+    const-string v0, "from_quickboot"
+
+    const/4 v1, 0x0
+
+    invoke-virtual {p2, v0, v1}, Landroid/content/Intent;->getBooleanExtra(Ljava/lang/String;Z)Z"""
+    return replace_once(text, before, after, 'ShutdownBroadcastReceiver.onPowerDown')
+
+
+def _patch_main_activity(text: str) -> str:
+    """比亚迪电源下电（powerLevel==0）及主界面真正销毁前均立即结算未完成的巡航行程。"""
+    power_before = """    if-nez p0, :cond_0
+
+    invoke-static {}, Lspi/re2;->h()V"""
+    power_after = """    if-nez p0, :cond_0
+
+    invoke-static {}, Lcom/autonavi/portable/PortableTripTracker;->onPowerDown()V
+
+    invoke-static {}, Lspi/re2;->h()V"""
+    text = replace_once(text, power_before, power_after, 'MainActivity.checkIsPowerDown.onPowerDown')
+
+    destroy_before = """    iget-boolean v1, p0, Lcom/byd/automap/activity/MainActivity;->isSecondMainActivityFinish:Z
+
+    if-eqz v1, :cond_0
+
+    return-void
+
+    :cond_0
+    invoke-static {}, Lcom/autonavi/skin/uitls/AppChannelUtils;->clearFirstStartAppTag()V"""
+    destroy_after = """    iget-boolean v1, p0, Lcom/byd/automap/activity/MainActivity;->isSecondMainActivityFinish:Z
+
+    if-eqz v1, :cond_0
+
+    return-void
+
+    :cond_0
+    invoke-static {}, Lcom/autonavi/portable/PortableTripTracker;->onAppDestroy()V
+
+    invoke-static {}, Lcom/autonavi/skin/uitls/AppChannelUtils;->clearFirstStartAppTag()V"""
+    return replace_once(text, destroy_before, destroy_after, 'MainActivity.onDestroy.onAppDestroy')
+
+
 def _patch_lane_defaults(text: str) -> str:
     """替换 LaneDefaults 为生效状态固定 5、真实鉴权状态留档、laneNaviEnable 硬编码 true、全星座 GSV 与渲染状态重置的实现。"""
     if '.class public final Lcom/autonavi/portable/LaneDefaults;' not in text:
@@ -4518,8 +6086,9 @@ def _patch_lane_defaults(text: str) -> str:
 
 _PATCHERS = {
     road_lane.PRESENTER: road_lane.patch_presenter,
-    road_lane.NAVIGATION: road_lane.patch_navigation,
+    road_lane.NAVIGATION: _patch_navi_presenter,
     road_lane.LISTENER: road_lane.patch_listener,
+    'smali_classes2/com/byd/automap/receiver/ShutdownBroadcastReceiver.smali': _patch_shutdown_receiver,
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo.smali': _patch_map_func_two,
     'smali_classes2/com/byd/automap/utils/MapFuncConfigManagerTwo$c.smali': _patch_map_func_two_callback,
     'smali_classes2/spi/pa3$b.smali': _patch_gray_config_callback,
@@ -4529,11 +6098,22 @@ _PATCHERS = {
     'smali_classes9/spi/gd1.smali': _patch_mvp_fragment_config,
     'smali_classes10/spi/h70.smali': _patch_h70,
     'smali_classes10/com/autosdk/bussiness/sensor/host/BaseSensorController.smali': _patch_base_sensor_controller,
+    'smali_classes10/com/autosdk/bussiness/user/model/UserTrackModel.smali': _patch_user_track_model,
     'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoHub.smali': _patch_byd_auto_hub,
     'smali_classes10/com/autosdk/bussiness/vehicle/BydAutoSpeed.smali': _patch_byd_auto_speed,
     'smali_classes10/com/autosdk/bussiness/vehicle/proxy/AbsAutoProxy.smali': _patch_abs_auto_proxy,
     'smali_classes10/com/autosdk/bussiness/location/LocationController.smali': _patch_location_controller,
+    'smali_classes10/com/autosdk/bussiness/location/instrument/LocationBaseInstrument.smali': _patch_location_base_instrument,
     'smali_classes10/com/autosdk/common/utils/DPIUtil.smali': _patch_dpi_util,
+    'smali_classes10/com/autosdk/drive/navi/presenter/NaviPresenter$y0.smali': _patch_navi_presenter_y0,
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil.smali': _patch_user_track_util,
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$c.smali': _patch_user_track_util_c,
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$e.smali': _patch_user_track_util_e,
+    'smali_classes10/com/autosdk/drive/navi/utils/UserTrackUtil$g.smali': _patch_user_track_util_g,
+    'smali_classes14/com/autosdk/user/presenter/mytrip/MyTripPresenter.smali': _patch_my_trip_presenter,
+    'smali_classes14/spi/yk2.smali': _patch_trip_setting_view,
+    'smali_classes14/spi/yk2$a.smali': _patch_trip_setting_disable_cb,
+    'smali_classes15/com/byd/automap/activity/MainActivity.smali': _patch_main_activity,
     'smali_classes15/com/byd/automap/application/AutoApplication.smali': _patch_auto_application,
     'smali_classes16/com/autonavi/portable/LaneDefaults.smali': _patch_lane_defaults,
     'smali_classes17/com/autonavi/portable/PortableLaneRecovery.smali': _patch_lane_recovery,
